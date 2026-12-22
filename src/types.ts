@@ -56,6 +56,7 @@ export interface ActionHistoryEntry {
   eventLabel?: string;
   reverted?: boolean;
   deletedRow?: InvoiceRow;
+  deletedRawDbRow?: Record<string, any>;
   deletedRowStyle?: { bg?: string; color?: string };
   styleBefore?: { bg?: string; color?: string };
   styleAfter?: { bg?: string; color?: string };

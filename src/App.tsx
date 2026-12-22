@@ -107,7 +107,9 @@ import {
   deleteInvoiceById,
   fetchDistinctDailies,
   fetchInvoicesByDaily,
+  fetchRawInvoiceById,
   insertInvoiceRow,
+  insertRawInvoiceRow,
   updateInvoiceFields,
 } from "./utils/invoicesApi";
 import { generateShipmentCode } from "./utils/invoiceMapper";
@@ -810,6 +812,7 @@ export default function App() {
         eventLabel: h.eventLabel,
         reverted: Boolean(h.reverted),
         deletedRow: h.deletedRow,
+        deletedRawDbRow: h.deletedRawDbRow,
         deletedRowStyle: h.deletedRowStyle,
         styleBefore: h.styleBefore,
         styleAfter: h.styleAfter,
@@ -838,6 +841,7 @@ export default function App() {
       newVal: string;
       eventLabel?: string;
       deletedRow?: InvoiceRow;
+      deletedRawDbRow?: Record<string, any>;
       deletedRowStyle?: { bg?: string; color?: string };
       styleBefore?: { bg?: string; color?: string };
       styleAfter?: { bg?: string; color?: string };
@@ -861,6 +865,7 @@ export default function App() {
         eventLabel: params.eventLabel,
         reverted: false,
         deletedRow: params.deletedRow,
+        deletedRawDbRow: params.deletedRawDbRow,
         deletedRowStyle: params.deletedRowStyle,
         styleBefore: params.styleBefore,
         styleAfter: params.styleAfter,
@@ -2262,13 +2267,14 @@ export default function App() {
       if (entry.reverted) return;
 
       if (entry.actionType === "delete") {
-        if (!entry.deletedRow) {
+        if (!entry.deletedRawDbRow && !entry.deletedRow) {
           showToast("لا تتوفر بيانات الشحنة للاسترجاع");
           return;
         }
-        const restored = entry.deletedRow;
         try {
-          const inserted = await insertInvoiceRow(restored);
+          const inserted = entry.deletedRawDbRow
+            ? await insertRawInvoiceRow(entry.deletedRawDbRow)
+            : await insertInvoiceRow(entry.deletedRow!);
           setInvoices((prev) => {
             if (prev.some((r) => r._id === inserted._id)) return prev;
             return [...prev, inserted].sort((a, b) => a._id - b._id);
@@ -3516,6 +3522,11 @@ export default function App() {
 
       for (const row of rowsToDelete) {
         try {
+          // Fetch full raw DB record BEFORE deleting so undo restores every column (e.g., عدد, تليفون, user_id)
+          const rawDbRow = await fetchRawInvoiceById(row._id);
+          if (!rawDbRow) {
+            throw new Error("لم يتم العثور على السجل الكامل في قاعدة البيانات قبل الحذف");
+          }
           await deleteInvoiceById(row._id);
           deletedEntries.push(
             buildHistoryEntry({
@@ -3528,6 +3539,7 @@ export default function App() {
               newVal: "محذوفة",
               eventLabel: "حذف من الجدول",
               deletedRow: { ...row },
+              deletedRawDbRow: rawDbRow,
               deletedRowStyle: rowStyles[row._id] ? { ...rowStyles[row._id] } : undefined,
             })
           );

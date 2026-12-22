@@ -15,7 +15,12 @@ import {
   upsertInvoicesBatched,
   UPSERT_BATCH_SIZE,
 } from "../../utils/invoicesApi";
-import { generateShipmentCode, rowToDb, NUMERIC_DB_COLUMNS } from "../../utils/invoiceMapper";
+import {
+  generateShipmentCode,
+  NumericValidationIssue,
+  rowToDbWithValidation,
+  NUMERIC_DB_COLUMNS,
+} from "../../utils/invoiceMapper";
 
 export interface ExcelUpsertPlan {
   sourceLabel: string;
@@ -56,6 +61,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
   const [phase, setPhase] = useState<"preparing" | "confirm" | "uploading" | "error" | "done">("preparing");
   const [plan, setPlan] = useState<ExcelUpsertPlan | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [validationIssues, setValidationIssues] = useState<NumericValidationIssue[]>([]);
   const [uploadedCount, setUploadedCount] = useState<number>(0);
   const [totalCount, setTotalCount] = useState<number>(0);
 
@@ -66,36 +72,43 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
     async function preparePlan() {
       setPhase("preparing");
       setErrorMsg("");
+      setValidationIssues([]);
       setUploadedCount(0);
       setTotalCount(0);
       setPlan(null);
 
       try {
-        // 1. Keep ONLY rows that have non-empty "الراسل" (sender)
+        // 1. Keep ONLY rows that have non-empty "الراسل" (sender) while preserving original 1-based row number
         let skippedNoSenderCount = 0;
-        const senderValidRows = rawRows.filter((r) => {
-          if (r.sender && r.sender.trim().length > 0) return true;
-          skippedNoSenderCount++;
-          return false;
+        const senderValidEntries: Array<{ row: InvoiceRow; rowNumber: number }> = [];
+        rawRows.forEach((r, idx) => {
+          if (r.sender && r.sender.trim().length > 0) {
+            senderValidEntries.push({ row: r, rowNumber: idx + 1 });
+          } else {
+            skippedNoSenderCount++;
+          }
         });
 
-        if (senderValidRows.length === 0) {
+        if (senderValidEntries.length === 0) {
           throw new Error("لا توجد صفوف صالحة للرفع (يجب أن يحتوي الصف على عمود «الراسل»).");
         }
 
         // 2. Ensure every row has a daily name
         const normalizedDaily = defaultDaily.trim();
-        const rowsWithDaily = senderValidRows.map((r) => ({
-          ...r,
-          daily: (r.daily || "").trim() || normalizedDaily,
+        const rowsWithDaily = senderValidEntries.map(({ row: r, rowNumber }) => ({
+          row: {
+            ...r,
+            daily: (r.daily || "").trim() || normalizedDaily,
+          },
+          rowNumber,
         }));
 
-        if (rowsWithDaily.some((r) => !r.daily)) {
+        if (rowsWithDaily.some(({ row: r }) => !r.daily)) {
           throw new Error("اسم اليومية فارغ. يرجى تحديد اسم اليومية قبل الرفع.");
         }
 
         const targetDailies: string[] = Array.from(
-          new Set<string>(rowsWithDaily.map((r) => r.daily))
+          new Set<string>(rowsWithDaily.map(({ row: r }) => r.daily))
         );
 
         // 3. Fetch existing records for these dailies BEFORE upload
@@ -115,8 +128,9 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
         let updatedCount = 0;
 
         const preparedDbRows: Record<string, any>[] = [];
+        const allValidationIssues: NumericValidationIssue[] = [];
 
-        for (const r of rowsWithDaily) {
+        for (const { row: r, rowNumber } of rowsWithDaily) {
           const rowDaily = r.daily.trim();
           let rowCode = (r.code || "").trim();
 
@@ -139,7 +153,14 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
             employeeName: (r.employeeName || "").trim() || currentUsername || "",
           };
 
-          const incomingDb = rowToDb(rowCandidate, { includeId: false });
+          const { payload: incomingDb, issues } = rowToDbWithValidation(rowCandidate, {
+            includeId: false,
+            rowNumber,
+          });
+          if (issues.length > 0) {
+            allValidationIssues.push(...issues);
+            continue;
+          }
 
           if (existingDb) {
             // Existing row: NEVER overwrite a saved DB value with an empty value from the file
@@ -188,6 +209,16 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
             preparedDbRows.push(incomingDb);
             newCount++;
           }
+        }
+
+        if (allValidationIssues.length > 0) {
+          if (cancelled) return;
+          setValidationIssues(allValidationIssues);
+          setErrorMsg(
+            `تم إيقاف الرفع: وُجدت ${allValidationIssues.length.toLocaleString("en-US")} قيمة رقمية غير صالحة. يرجى تصحيحها في الملف أو الجدول ثم إعادة المحاولة.`
+          );
+          setPhase("error");
+          return;
         }
 
         if (cancelled) return;
@@ -417,6 +448,40 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
+
+              {validationIssues.length > 0 && (
+                <div className="border border-rose-200 dark:border-rose-900/60 rounded-xl overflow-hidden">
+                  <div className="px-3 py-2 bg-rose-100/70 dark:bg-rose-950/60 text-[11px] font-extrabold text-rose-900 dark:text-rose-200 flex items-center justify-between">
+                    <span>تفاصيل القيم الرقمية غير الصالحة</span>
+                    <span className="font-mono tabular-nums">
+                      {validationIssues.length.toLocaleString("en-US")} خطأ
+                    </span>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto divide-y divide-rose-100 dark:divide-rose-900/40 bg-white dark:bg-slate-900">
+                    {validationIssues.map((issue, i) => (
+                      <div
+                        key={`${issue.rowNumber}-${issue.columnLabel}-${i}`}
+                        className="px-3 py-2 flex items-center justify-between gap-3 text-[11.5px]"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200 font-mono font-extrabold tabular-nums shrink-0">
+                            صف {issue.rowNumber}
+                          </span>
+                          <span className="font-bold text-slate-700 dark:text-slate-200 shrink-0">
+                            {issue.columnLabel}
+                          </span>
+                        </div>
+                        <span
+                          className="font-mono font-bold text-rose-600 dark:text-rose-400 truncate max-w-[180px]"
+                          title={issue.rawValue}
+                        >
+                          «{issue.rawValue}»
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end">
                 <button

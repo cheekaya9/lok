@@ -47,13 +47,85 @@ function toStringValue(val: unknown): string {
   return String(val).trim();
 }
 
-function toNumericDbValue(val: unknown): number | null {
-  if (val === null || val === undefined) return null;
-  if (typeof val === "number") return Number.isFinite(val) ? val : null;
-  const cleaned = String(val).replace(/,/g, "").trim();
-  if (!cleaned) return null;
+export interface NumericParseResult {
+  value: number | null;
+  error: string | null;
+}
+
+export interface NumericValidationIssue {
+  rowNumber: number;
+  columnLabel: string;
+  rawValue: string;
+  reason: string;
+}
+
+/**
+ * Normalizes Eastern Arabic (٠-٩) and Persian (۰-۹) digits, Arabic decimal/thousands
+ * separators, and strips currency symbols/labels such as "ج", "ج.م", "جنيه", "EGP".
+ * Never silently converts a non-empty unparseable string into null.
+ */
+export function parseNumericValue(val: unknown): NumericParseResult {
+  if (val === null || val === undefined) {
+    return { value: null, error: null };
+  }
+  if (typeof val === "number") {
+    return Number.isFinite(val)
+      ? { value: val, error: null }
+      : { value: null, error: "قيمة رقمية غير صالحة" };
+  }
+
+  const original = String(val).trim();
+  if (original === "") {
+    return { value: null, error: null };
+  }
+
+  let cleaned = original
+    // Eastern Arabic digits ٠-٩ -> 0-9
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    // Extended Arabic-Indic / Persian digits ۰-۹ -> 0-9
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    // Arabic decimal separator ٫ -> .
+    .replace(/\u066B/g, ".")
+    // Arabic thousands separator ٬ and standard comma -> remove
+    .replace(/[\u066C,]/g, "")
+    // Remove invisible directional marks & NBSP
+    .replace(/[\u200E\u200F\u061C\u00A0]/g, " ")
+    // Remove common currency text/symbols (Arabic & English)
+    .replace(/(?:ج\.?\s*م\.?|جنية|جنيه|قرش|ريال|ر\.?\s*س\.?|درهم|د\.?\s*إ\.?|egp|l\.?\s*e\.?|sar|aed|usd|\$|€|£)/gi, " ")
+    // Remove standalone Arabic currency abbreviation "ج" or "جم" (not attached to digits or surrounded by words)
+    .replace(/(?:^|\s)ج\.?م?(?=\s|$|\d)/g, " ")
+    .replace(/(?<=\d)\s*ج\.?م?(?=\s|$)/g, " ")
+    // Remove spaces inside formatted numbers
+    .replace(/\s+/g, "")
+    .trim();
+
+  // Normalize leading Unicode minus sign
+  cleaned = cleaned.replace(/^[\u2212\u2013\u2014]/, "-");
+
+  // If stripping currency left nothing (e.g. raw value was just "ج"), treat as invalid non-empty value
+  if (!cleaned) {
+    return {
+      value: null,
+      error: `لا يمكن تحويل القيمة "${original}" إلى رقم`,
+    };
+  }
+
+  if (!/^[+-]?\d+(\.\d+)?$/.test(cleaned)) {
+    return {
+      value: null,
+      error: `لا يمكن تحويل القيمة "${original}" إلى رقم`,
+    };
+  }
+
   const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : null;
+  if (!Number.isFinite(parsed)) {
+    return {
+      value: null,
+      error: `لا يمكن تحويل القيمة "${original}" إلى رقم`,
+    };
+  }
+
+  return { value: parsed, error: null };
 }
 
 function toBooleanDbValue(val: unknown): boolean {
@@ -104,15 +176,16 @@ export function dbToRow(dbRow: Record<string, any>): InvoiceRow {
 }
 
 /**
- * Converts an app InvoiceRow (or partial patch) into a Supabase public.invoices payload.
- * Numeric columns: empty string or non-numeric => null.
- * Boolean column: ارشيف => boolean.
+ * Converts an app InvoiceRow (or partial patch) into a Supabase public.invoices payload
+ * and returns any numeric conversion errors without silently turning invalid values into null.
  */
-export function rowToDb(
+export function rowToDbWithValidation(
   row: Partial<InvoiceRow>,
-  options?: { includeId?: boolean }
-): Record<string, any> {
+  options?: { includeId?: boolean; rowNumber?: number }
+): { payload: Record<string, any>; issues: NumericValidationIssue[] } {
   const payload: Record<string, any> = {};
+  const issues: NumericValidationIssue[] = [];
+  const rowNumber = options?.rowNumber ?? 0;
 
   if (options?.includeId && row._id !== undefined && row._id !== null) {
     payload["id"] = row._id;
@@ -127,13 +200,41 @@ export function rowToDb(
     if (dbCol === "ارشيف") {
       payload[dbCol] = toBooleanDbValue(rawVal);
     } else if (NUMERIC_DB_COLUMNS.has(dbCol)) {
-      payload[dbCol] = toNumericDbValue(rawVal);
+      const parsed = parseNumericValue(rawVal);
+      if (parsed.error) {
+        issues.push({
+          rowNumber,
+          columnLabel: dbCol,
+          rawValue: String(rawVal ?? "").trim(),
+          reason: parsed.error,
+        });
+      } else {
+        payload[dbCol] = parsed.value;
+      }
     } else {
       const strVal = toStringValue(rawVal);
       payload[dbCol] = strVal === "" ? "" : strVal;
     }
   }
 
+  return { payload, issues };
+}
+
+/**
+ * Converts an app InvoiceRow (or partial patch) into a Supabase public.invoices payload.
+ * Throws a descriptive Arabic error if any non-empty numeric column cannot be parsed.
+ */
+export function rowToDb(
+  row: Partial<InvoiceRow>,
+  options?: { includeId?: boolean }
+): Record<string, any> {
+  const { payload, issues } = rowToDbWithValidation(row, options);
+  if (issues.length > 0) {
+    const first = issues[0];
+    throw new Error(
+      `قيمة رقمية غير صالحة في عمود «${first.columnLabel}»: "${first.rawValue}"`
+    );
+  }
   return payload;
 }
 

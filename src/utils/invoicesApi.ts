@@ -138,6 +138,26 @@ export async function updateInvoiceFields(
 }
 
 /**
+ * Fetches the complete raw DB record (including all columns like عدد, تليفون, user_id, etc.)
+ * before deleting, so Undo Delete can restore the row verbatim.
+ */
+export async function fetchRawInvoiceById(
+  id: number
+): Promise<Record<string, any> | null> {
+  const { data, error } = await supabase
+    .from("invoices")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("تعذر قراءة السجل الكامل قبل الحذف: " + error.message);
+  }
+
+  return data || null;
+}
+
+/**
  * Deletes a single invoice row from public.invoices by id.
  */
 export async function deleteInvoiceById(id: number): Promise<void> {
@@ -152,13 +172,14 @@ export async function deleteInvoiceById(id: number): Promise<void> {
 }
 
 /**
- * Re-inserts a previously deleted invoice row (used for Undo Delete).
+ * Re-inserts a full raw DB invoice snapshot verbatim (used for Undo Delete).
  */
-export async function insertInvoiceRow(row: InvoiceRow): Promise<InvoiceRow> {
-  const payload = rowToDb(row, { includeId: true });
+export async function insertRawInvoiceRow(
+  rawDbRow: Record<string, any>
+): Promise<InvoiceRow> {
   const { data, error } = await supabase
     .from("invoices")
-    .insert(payload)
+    .insert(rawDbRow)
     .select("*")
     .single();
 
@@ -166,7 +187,15 @@ export async function insertInvoiceRow(row: InvoiceRow): Promise<InvoiceRow> {
     throw new Error(error.message);
   }
 
-  return data ? dbToRow(data) : row;
+  return dbToRow(data || rawDbRow);
+}
+
+/**
+ * Re-inserts a previously deleted invoice row (fallback when raw DB snapshot is unavailable).
+ */
+export async function insertInvoiceRow(row: InvoiceRow): Promise<InvoiceRow> {
+  const payload = rowToDb(row, { includeId: true });
+  return insertRawInvoiceRow(payload);
 }
 
 export interface BatchUpsertResult {
@@ -175,7 +204,8 @@ export interface BatchUpsertResult {
 }
 
 /**
- * Upserts rows in batches of 250 using conflict key ('اليومية,كود الشحنة').
+ * Upserts rows in batches of 250 using conflict key ('اليومية,كود الشحنة') and defaultToNull: false
+ * so omitted columns use DB defaults (e.g. false) instead of null when mixing new and updated rows.
  * Stops at the first error and reports how many rows succeeded beforehand.
  */
 export async function upsertInvoicesBatched(
@@ -189,7 +219,7 @@ export async function upsertInvoicesBatched(
     const chunk = dbRows.slice(i, i + UPSERT_BATCH_SIZE);
     const { error } = await supabase
       .from("invoices")
-      .upsert(chunk, { onConflict: "اليومية,كود الشحنة" });
+      .upsert(chunk, { onConflict: "اليومية,كود الشحنة", defaultToNull: false });
 
     if (error) {
       return {
