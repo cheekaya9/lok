@@ -69,13 +69,6 @@ import {
 } from "lucide-react";
 
 import { InvoiceRow, ActionHistoryEntry, HistoryActionType, ColumnConfig } from "./types";
-import {
-  saveInvoicesToDB,
-  getInvoicesFromDB,
-  getMetadata,
-  setMetadata,
-  clearDB
-} from "./utils/db";
 import { MobileScanner } from "./components/MobileScanner";
 import { AnalyticsModal } from "./components/analytics/AnalyticsModal";
 import { ColumnsModal } from "./components/dialogs/ColumnsModal";
@@ -91,6 +84,7 @@ import {
   AddDataModal,
   AddPastedDataPayload,
 } from "./components/dialogs/AddDataModal";
+import { ExcelUpsertModal } from "./components/dialogs/ExcelUpsertModal";
 import {
   BulkConfirmModal,
   BulkChangePreviewItem,
@@ -102,12 +96,21 @@ import {
   EditConfirmChangeItem,
   PendingTableEditConfirm,
 } from "./components/dialogs/EditConfirmModal";
+import { LoginPage } from "./components/auth/LoginPage";
 import {
-  LoginPage,
-  AUTH_REMEMBER_FLAG_KEY,
-  AUTH_REMEMBER_PHONE_KEY,
-  AUTH_STORAGE_KEY,
-} from "./components/auth/LoginPage";
+  AppUserProfile,
+  fetchAndValidateUserProfile,
+  supabase,
+} from "./utils/supabaseClient";
+import {
+  ALL_DAILIES_VALUE,
+  deleteInvoiceById,
+  fetchDistinctDailies,
+  fetchInvoicesByDaily,
+  insertInvoiceRow,
+  updateInvoiceFields,
+} from "./utils/invoicesApi";
+import { generateShipmentCode } from "./utils/invoiceMapper";
 import { QrModal } from "./components/qr/QrModal";
 import QRCode from "qrcode";
 import {
@@ -323,50 +326,51 @@ export default function App() {
     return INITIAL_STAT_CARDS;
   });
 
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    try {
-      return (
-        localStorage.getItem(AUTH_STORAGE_KEY) === "true" ||
-        sessionStorage.getItem(AUTH_STORAGE_KEY) === "true"
-      );
-    } catch {
-      return false;
-    }
-  });
+  const [authUser, setAuthUser] = useState<AppUserProfile | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string>("");
+  const isAuthenticated = authUser !== null;
 
-  const handleLoginSuccess = (phone: string, rememberMe: boolean) => {
-    try {
-      localStorage.setItem(AUTH_REMEMBER_FLAG_KEY, String(rememberMe));
-      if (rememberMe) {
-        localStorage.setItem(AUTH_STORAGE_KEY, "true");
-        localStorage.setItem(AUTH_REMEMBER_PHONE_KEY, phone);
-        sessionStorage.removeItem(AUTH_STORAGE_KEY);
-      } else {
-        sessionStorage.setItem(AUTH_STORAGE_KEY, "true");
-        localStorage.removeItem(AUTH_STORAGE_KEY);
-        localStorage.removeItem(AUTH_REMEMBER_PHONE_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-    setIsAuthenticated(true);
+  // Daily filter & Supabase live loading states
+  const [availableDailies, setAvailableDailies] = useState<string[]>([]);
+  const [selectedDaily, setSelectedDaily] = useState<string>(ALL_DAILIES_VALUE);
+  const [isDataLoading, setIsDataLoading] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string>("");
+
+  // Pending safe upsert payload (shared by Excel import & pasted data)
+  const [pendingUpsert, setPendingUpsert] = useState<{
+    sourceLabel: string;
+    rawRows: InvoiceRow[];
+    defaultDaily: string;
+  } | null>(null);
+
+  const [employeeName, setEmployeeName] = useState<string>("");
+  const supervisorNameRef = useRef<string>("");
+
+  const handleLoginSuccess = (profile: AppUserProfile) => {
+    setAuthError("");
+    setAuthUser(profile);
+    setEmployeeName(profile.username);
+    supervisorNameRef.current = profile.username;
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-      sessionStorage.removeItem(AUTH_STORAGE_KEY);
+      await supabase.auth.signOut();
     } catch {
-      // ignore storage errors
+      // ignore signOut errors
     }
-    setIsAuthenticated(false);
+    setAuthUser(null);
+    setEmployeeName("");
+    supervisorNameRef.current = "";
+    setInvoices([]);
+    setAvailableDailies([]);
+    setSelectedDaily(ALL_DAILIES_VALUE);
+    setFileName("");
+    setDataError("");
+    setSelectedRowIds(new Set());
+    setModifiedCells({});
   };
-
-  const [employeeName, setEmployeeName] = useState<string>(() => {
-    const saved = localStorage.getItem("fatori_employee_name");
-    return saved === "مشرف" ? "" : (saved || "");
-  });
-  const supervisorNameRef = useRef<string>(employeeName);
 
   const [isSupervisorModalOpen, setIsSupervisorModalOpen] = useState<boolean>(false);
   const [tempSupervisorName, setTempSupervisorName] = useState<string>("");
@@ -398,66 +402,14 @@ export default function App() {
 
   const handleUnifiedImportConfirm = async (payload: UnifiedImportConfirmPayload) => {
     if (!pendingWorkbook) return;
-    const {
-      fileName: importedFileName,
-      sourcePath: importedPath,
-      resetFiltersOnConfirm,
-    } = pendingWorkbook;
+    const { fileName: importedFileName } = pendingWorkbook;
 
     setPendingWorkbook(null);
-    setIsLoading(true);
-    setLoadProgress(60);
-
-    try {
-      const timestamp = Date.now().toString().slice(-4);
-      let generatedCount = 0;
-
-      const finalInvoices = payload.parsedInvoices.map((row) => {
-        let nextRow: InvoiceRow = {
-          ...row,
-          daily: payload.dailyName,
-        };
-
-        if (payload.autoGenerateMissingCodes && (!nextRow.code || !nextRow.code.trim())) {
-          generatedCount++;
-          const salt = Math.random().toString(36).substring(2, 6).toUpperCase();
-          nextRow.code = `INV-${timestamp}-${salt}-${nextRow._id}`;
-          nextRow.event = "توليد كود تلقائي";
-          nextRow._search = buildSearchIndex(nextRow);
-        }
-        return nextRow;
-      });
-
-      if (resetFiltersOnConfirm) {
-        setSearchQuery("");
-        setSelectedSenderFilters([]);
-        setSelectedRepFilters([]);
-        setSelectedStatusFilters([]);
-        setColFilters({});
-        setSelectedRowIds(new Set());
-        setModifiedCells({});
-      }
-
-      setLoadProgress(85);
-      setInvoices(finalInvoices);
-      setFileName(importedFileName);
-      setSourceFilePath(importedPath);
-      setIsCachedFile(false);
-      await saveInvoicesToDB(finalInvoices);
-      await setMetadata("last_file_name", importedFileName);
-      setCurrentPage(1);
-      setLoadProgress(100);
-
-      showToast(
-        generatedCount > 0
-          ? `تم استيراد ${finalInvoices.length} شحنة وتوليد ${generatedCount} كود فريد`
-          : `تم استيراد ${finalInvoices.length} شحنة بنجاح`
-      );
-    } catch (err: any) {
-      showToast("تعذر استيراد الملف: " + (err?.message || err));
-    } finally {
-      setTimeout(() => setIsLoading(false), 150);
-    }
+    setPendingUpsert({
+      sourceLabel: `ملف إكسل: ${importedFileName} (${payload.sheetName})`,
+      rawRows: payload.parsedInvoices,
+      defaultDaily: payload.dailyName.trim(),
+    });
   };
 
   const handleUnifiedImportCancel = () => {
@@ -466,74 +418,11 @@ export default function App() {
 
   const handleConfirmAddPastedData = async (payload: AddPastedDataPayload) => {
     setIsAddDataModalOpen(false);
-    setIsLoading(true);
-    setLoadProgress(50);
-
-    try {
-      const timestamp = Date.now().toString().slice(-4);
-      let generatedCount = 0;
-
-      const preparedRows: InvoiceRow[] = payload.rows.map((row) => {
-        const resolvedDaily =
-          payload.hasDailyColumn && row.daily && row.daily.trim()
-            ? row.daily.trim()
-            : payload.dailyName;
-        const nextRow: InvoiceRow = {
-          ...row,
-          daily: resolvedDaily,
-          employeeName: supervisorNameRef.current || row.employeeName || "",
-          event: "إضافة يدوية (لصق)",
-        };
-
-        if (payload.autoGenerateMissingCodes && (!nextRow.code || !nextRow.code.trim())) {
-          generatedCount++;
-          const salt = Math.random().toString(36).substring(2, 6).toUpperCase();
-          nextRow.code = `INV-${timestamp}-${salt}-${nextRow._id}`;
-          nextRow.event = "إضافة يدوية + توليد كود تلقائي";
-        }
-        nextRow._search = buildSearchIndex(nextRow);
-        return nextRow;
-      });
-
-      const finalInvoices =
-        payload.mode === "append" && invoices.length > 0
-          ? [...invoices, ...preparedRows]
-          : preparedRows;
-
-      setLoadProgress(85);
-      setInvoices(finalInvoices);
-      if (!fileName || payload.mode === "replace") {
-        setFileName(`يومية ${payload.dailyName}`);
-        setSourceFilePath("");
-        setIsCachedFile(false);
-      }
-      if (payload.mode === "replace") {
-        setSearchQuery("");
-        setSelectedSenderFilters([]);
-        setSelectedRepFilters([]);
-        setSelectedStatusFilters([]);
-        setColFilters({});
-        setSelectedRowIds(new Set());
-        setModifiedCells({});
-      }
-
-      await saveInvoicesToDB(finalInvoices);
-      if (!fileName || payload.mode === "replace") {
-        await setMetadata("last_file_name", `يومية ${payload.dailyName}`);
-      }
-      setCurrentPage(1);
-      setLoadProgress(100);
-
-      showToast(
-        generatedCount > 0
-          ? `تمت إضافة ${preparedRows.length} شحنة وتوليد ${generatedCount} كود فريد (${payload.dailyName})`
-          : `تمت إضافة ${preparedRows.length} شحنة إلى (${payload.dailyName})`
-      );
-    } catch (err: any) {
-      showToast("تعذر إضافة البيانات: " + (err?.message || err));
-    } finally {
-      setTimeout(() => setIsLoading(false), 150);
-    }
+    setPendingUpsert({
+      sourceLabel: `لصق يدوي (${payload.rows.length} صف)`,
+      rawRows: payload.rows,
+      defaultDaily: payload.dailyName.trim(),
+    });
   };
 
   // Unified File Opening flow (Native Picker first, fallback to input type="file")
@@ -583,48 +472,9 @@ export default function App() {
     fileInputRef.current?.click();
   };
 
-  // Direct Overwrite / Saving Over the Original File or Local Browser IndexedDB
+  // Every edit persists directly to Supabase; Ctrl+S triggers a refresh/sync notice.
   const saveChangesDirect = async () => {
-    if (invoices.length === 0) {
-      showToast("لا توجد شحنات لحفظها");
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      // Re-save total invoices to IndexedDB so edits are always persisted
-      await saveInvoicesToDB(invoices);
-      await setMetadata("last_file_name", fileName);
-      setModifiedCells({});
-
-      if (sourceFilePath && isTauriAvailable()) {
-        const extension = sourceFilePath.split('.').pop()?.toLowerCase();
-        if (extension !== "xlsx" && extension !== "xls" && extension !== "xlsm") {
-          showToast("تم الحفظ محلياً (مسار الملف ليس Excel صالحاً)");
-          return;
-        }
-        const ws = XLSX.utils.json_to_sheet(
-          invoices.map((r) => {
-            const cleanRow: Record<string, any> = {};
-            colConfigs.forEach((col) => {
-              cleanRow[col.label] = (r as any)[col.key] || "";
-            });
-            return cleanRow;
-          })
-        );
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-        const base64_data = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
-        await invokeTauri<void>("save_file_direct", { path: sourceFilePath, base64_data });
-        showToast("تم الحفظ فوق الملف الأصلي بنجاح");
-      } else {
-        showToast("تم حفظ التعديلات محلياً بنجاح");
-      }
-    } catch (err: any) {
-      showToast(err?.message || "تعذر حفظ التعديلات");
-    } finally {
-      setIsLoading(false);
-    }
+    showToast("جميع التعديلات تُحفظ تلقائياً في قاعدة البيانات");
   };
 
   const [isCachedFile, setIsCachedFile] = useState<boolean>(false);
@@ -637,9 +487,8 @@ export default function App() {
     return localStorage.getItem("theme") === "dark";
   });
 
-  // Sync employeeName to storage
+  // Keep supervisorNameRef synchronized with authenticated user's username
   useEffect(() => {
-    localStorage.setItem("fatori_employee_name", employeeName);
     supervisorNameRef.current = employeeName;
   }, [employeeName]);
 
@@ -1116,28 +965,48 @@ export default function App() {
       return;
     }
 
-    // Update representative
+    // Optimistically update representative then save to Supabase by id
+    const previousRep = targetRow.rep || "";
+    const previousEvent = targetRow.event || "";
     const updatedInvoices = invoices.map((r) =>
-      r._id === targetRow._id ? { ...r, rep: qrRepName } : r
+      r._id === targetRow._id
+        ? { ...r, rep: qrRepName, employeeName: supervisorNameRef.current, event: "مسح QR" }
+        : r
     );
     setInvoices(updatedInvoices);
-    saveInvoicesToDB(updatedInvoices);
 
-    const newHistoryEntry = buildHistoryEntry({
-      actionType: "qr_assign",
-      row: targetRow,
-      id: targetRow._id,
-      col: "rep",
-      colLabel: "المندوب",
-      oldVal: targetRow.rep || "",
-      newVal: qrRepName,
-      eventLabel: "مسح QR",
-    });
-    setHistory((prev) => [...prev, newHistoryEntry]);
-
-    setQrScannedRows((prev) => [{ ...targetRow, rep: qrRepName }, ...prev]);
-    setQrSuccess(`تم بنجاح إسناد الشحنة (${targetRow.customerName}) إلى ${qrRepName}`);
-  }, [invoices, qrRepName, qrScannedRows, buildHistoryEntry]);
+    updateInvoiceFields(targetRow._id, {
+      rep: qrRepName,
+      employeeName: supervisorNameRef.current,
+      event: "مسح QR",
+    })
+      .then(() => {
+        const newHistoryEntry = buildHistoryEntry({
+          actionType: "qr_assign",
+          row: targetRow,
+          id: targetRow._id,
+          col: "rep",
+          colLabel: "المندوب",
+          oldVal: previousRep,
+          newVal: qrRepName,
+          eventLabel: "مسح QR",
+        });
+        setHistory((prev) => [...prev, newHistoryEntry]);
+        setQrScannedRows((prev) => [{ ...targetRow, rep: qrRepName }, ...prev]);
+        setQrSuccess(`تم بنجاح إسناد الشحنة (${targetRow.customerName}) إلى ${qrRepName}`);
+      })
+      .catch((err: any) => {
+        setInvoices((prev) =>
+          prev.map((r) =>
+            r._id === targetRow._id
+              ? { ...r, rep: previousRep, event: previousEvent }
+              : r
+          )
+        );
+        setQrError(`فشل حفظ إسناد المندوب في القاعدة: ${err?.message || err}`);
+        showToast(`فشل حفظ إسناد المندوب: ${err?.message || err}`);
+      });
+  }, [invoices, qrRepName, qrScannedRows, buildHistoryEntry, showToast]);
 
   const startVirtualQrSession = useCallback(() => {
     if (!qrRepName.trim()) {
@@ -1174,36 +1043,141 @@ export default function App() {
   const dragRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  // Initial Load from IndexedDB
+  // Verify active Supabase session on mount & listen for auth changes
   useEffect(() => {
-    async function loadCache() {
+    let active = true;
+
+    async function checkInitialSession() {
+      setIsAuthChecking(true);
       try {
-        setIsLoading(true);
-        const cachedInvoices = await getInvoicesFromDB();
-        const cachedEmpName = await getMetadata("employee_name");
-        
-        if (cachedEmpName) setEmployeeName(cachedEmpName);
-        if (cachedInvoices && cachedInvoices.length > 0) {
-          setIsCachedFile(true);
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.user) {
+          if (active) {
+            setAuthUser(null);
+            setIsAuthChecking(false);
+          }
+          return;
         }
-      } catch (err) {
-        console.error("Failed to load cached file context", err);
+
+        const { profile, error: profileErr } = await fetchAndValidateUserProfile(
+          session.user.id
+        );
+        if (!active) return;
+
+        if (profileErr || !profile) {
+          await supabase.auth.signOut();
+          setAuthUser(null);
+          setAuthError(profileErr || "غير مصرح لك بالدخول.");
+        } else {
+          setAuthError("");
+          setAuthUser(profile);
+          setEmployeeName(profile.username);
+          supervisorNameRef.current = profile.username;
+        }
+      } catch (err: any) {
+        if (active) {
+          setAuthUser(null);
+          setAuthError(err?.message || "تعذر التحقق من الجلسة الحالية.");
+        }
       } finally {
-        setIsLoading(false);
+        if (active) setIsAuthChecking(false);
       }
     }
-    loadCache();
+
+    checkInitialSession();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT" && active) {
+        setAuthUser(null);
+        setEmployeeName("");
+        supervisorNameRef.current = "";
+        setInvoices([]);
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
-  // Auto-save invoices to DB on changes
+  // Helper to load invoices from Supabase (paginated by 1000 ordered by id)
+  const loadInvoicesFromSupabase = useCallback(
+    async (dailyToLoad: string, refreshDailies = false) => {
+      setIsDataLoading(true);
+      setDataError("");
+      try {
+        let effectiveDaily = dailyToLoad;
+        if (refreshDailies) {
+          const dailies = await fetchDistinctDailies();
+          setAvailableDailies(dailies);
+          if (
+            effectiveDaily !== ALL_DAILIES_VALUE &&
+            !dailies.includes(effectiveDaily)
+          ) {
+            effectiveDaily = dailies.length > 0 ? dailies[0] : ALL_DAILIES_VALUE;
+            setSelectedDaily(effectiveDaily);
+          }
+        }
+
+        const rows = await fetchInvoicesByDaily(effectiveDaily);
+        setInvoices(rows);
+        setSelectedRowIds(new Set());
+        setModifiedCells({});
+        setCurrentPage(1);
+        setFileName(
+          effectiveDaily === ALL_DAILIES_VALUE
+            ? `قاعدة البيانات (الكل - ${rows.length.toLocaleString("en-US")})`
+            : `يومية: ${effectiveDaily}`
+        );
+      } catch (err: any) {
+        setDataError(err?.message || "تعذر تحميل البيانات من قاعدة البيانات.");
+      } finally {
+        setIsDataLoading(false);
+      }
+    },
+    []
+  );
+
+  // Load distinct dailies & initial daily once authenticated
   useEffect(() => {
-    if (invoices.length > 0) {
-      saveInvoicesToDB(invoices);
-      if (fileName) {
-        setMetadata("last_file_name", fileName);
+    if (!authUser) return;
+    let cancelled = false;
+
+    async function bootstrapData() {
+      setIsDataLoading(true);
+      setDataError("");
+      try {
+        const dailies = await fetchDistinctDailies();
+        if (cancelled) return;
+        setAvailableDailies(dailies);
+        const initialDaily = dailies.length > 0 ? dailies[0] : ALL_DAILIES_VALUE;
+        setSelectedDaily(initialDaily);
+        const rows = await fetchInvoicesByDaily(initialDaily);
+        if (cancelled) return;
+        setInvoices(rows);
+        setFileName(
+          initialDaily === ALL_DAILIES_VALUE
+            ? `قاعدة البيانات (الكل - ${rows.length.toLocaleString("en-US")})`
+            : `يومية: ${initialDaily}`
+        );
+      } catch (err: any) {
+        if (!cancelled) {
+          setDataError(err?.message || "تعذر الاتصال بقاعدة البيانات.");
+        }
+      } finally {
+        if (!cancelled) setIsDataLoading(false);
       }
     }
-  }, [invoices, fileName]);
+
+    bootstrapData();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   // Sync columns back to LocalStorage whenever they change
   useEffect(() => {
@@ -2114,7 +2088,24 @@ export default function App() {
 
       if (historyEntries.length === 0) return;
 
-      setHistory((prev) => [...prev, ...historyEntries]);
+      const dbPatch: Partial<InvoiceRow> = {
+        event: updates.length === 1 ? `تعديل ${updates[0].colKey}` : "تعديل عبر المسح السريع/QR",
+        employeeName: supervisorNameRef.current,
+      };
+      updates.forEach(({ colKey }) => {
+        (dbPatch as any)[colKey] = (updatedRow as any)[colKey];
+      });
+      if (updatedRow.status !== originalRowEntry.status) {
+        dbPatch.status = updatedRow.status;
+      }
+      if (updatedRow.adjustedPrice !== originalRowEntry.adjustedPrice) {
+        dbPatch.adjustedPrice = updatedRow.adjustedPrice;
+      }
+      if (updatedRow.statusReason !== originalRowEntry.statusReason) {
+        dbPatch.statusReason = updatedRow.statusReason;
+      }
+
+      const prevModSnapshot = { ...modifiedCells };
 
       setModifiedCells((prev) => {
         const copy = { ...prev };
@@ -2128,20 +2119,29 @@ export default function App() {
         return copy;
       });
 
+      const optimisticRow: InvoiceRow = {
+        ...updatedRow,
+        event: dbPatch.event!,
+        employeeName: supervisorNameRef.current,
+      };
+      optimisticRow._search = buildSearchIndex(optimisticRow);
+
       setInvoices((prev) =>
-        prev.map((r) => {
-          if (r._id === rowId) {
-            const finalRow = {
-              ...updatedRow,
-              event: updates.length === 1 ? `تعديل ${updates[0].colKey}` : "تعديل عبر المسح السريع/QR",
-              employeeName: supervisorNameRef.current
-            };
-            finalRow._search = buildSearchIndex(finalRow);
-            return finalRow;
-          }
-          return r;
-        })
+        prev.map((r) => (r._id === rowId ? optimisticRow : r))
       );
+
+      // Persist directly to Supabase; revert UI cleanly on failure
+      updateInvoiceFields(rowId, dbPatch)
+        .then(() => {
+          setHistory((prev) => [...prev, ...historyEntries]);
+        })
+        .catch((err: any) => {
+          setInvoices((prev) =>
+            prev.map((r) => (r._id === rowId ? originalRowEntry : r))
+          );
+          setModifiedCells(prevModSnapshot);
+          showToast(`فشل حفظ التعديل في القاعدة (تم التراجع): ${err?.message || err}`);
+        });
     });
   };
 
@@ -2256,9 +2256,9 @@ export default function App() {
     return className;
   };
 
-  // Revert a single history entry (supports cell edits, bulk updates, deletes, color changes, QR & code gen)
+  // Revert a single history entry (persists revert/re-insert directly to Supabase)
   const revertHistoryEntry = useCallback(
-    (entry: ActionHistoryEntry) => {
+    async (entry: ActionHistoryEntry) => {
       if (entry.reverted) return;
 
       if (entry.actionType === "delete") {
@@ -2267,20 +2267,25 @@ export default function App() {
           return;
         }
         const restored = entry.deletedRow;
-        setInvoices((prev) => {
-          if (prev.some((r) => r._id === restored._id)) return prev;
-          return [...prev, restored].sort((a, b) => a._id - b._id);
-        });
-        if (entry.deletedRowStyle) {
-          setRowStyles((prev) => ({
-            ...prev,
-            [restored._id]: entry.deletedRowStyle!,
-          }));
+        try {
+          const inserted = await insertInvoiceRow(restored);
+          setInvoices((prev) => {
+            if (prev.some((r) => r._id === inserted._id)) return prev;
+            return [...prev, inserted].sort((a, b) => a._id - b._id);
+          });
+          if (entry.deletedRowStyle) {
+            setRowStyles((prev) => ({
+              ...prev,
+              [inserted._id]: entry.deletedRowStyle!,
+            }));
+          }
+          setHistory((prev) =>
+            prev.map((h) => (h.entryId === entry.entryId ? { ...h, reverted: true } : h))
+          );
+          showToast(`تم استرجاع الشحنة إلى قاعدة البيانات: ${entry.customerName}`);
+        } catch (err: any) {
+          showToast(`فشل استرجاع الشحنة إلى القاعدة: ${err?.message || err}`);
         }
-        setHistory((prev) =>
-          prev.map((h) => (h.entryId === entry.entryId ? { ...h, reverted: true } : h))
-        );
-        showToast(`تم استرجاع الشحنة: ${entry.customerName}`);
         return;
       }
 
@@ -2307,36 +2312,52 @@ export default function App() {
         return;
       }
 
-      // Default: revert cell value edit (cell_edit, bulk_update, code_gen, qr_assign)
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (r._id === entry.id) {
-            const revertedRow = {
-              ...r,
-              [entry.col]: entry.oldVal,
-            };
-            revertedRow._search = buildSearchIndex(revertedRow);
-            return revertedRow;
+      // Default: revert cell value edit in Supabase first, then update UI
+      const existingRow = invoices.find((r) => r._id === entry.id);
+      if (!existingRow) {
+        showToast("لم يتم العثور على الصف للتراجع عنه");
+        return;
+      }
+
+      try {
+        await updateInvoiceFields(entry.id, {
+          [entry.col]: entry.oldVal,
+          employeeName: supervisorNameRef.current,
+          event: `تراجع عن تعديل ${entry.colLabel || entry.col}`,
+        } as Partial<InvoiceRow>);
+
+        setInvoices((prev) =>
+          prev.map((r) => {
+            if (r._id === entry.id) {
+              const revertedRow = {
+                ...r,
+                [entry.col]: entry.oldVal,
+              };
+              revertedRow._search = buildSearchIndex(revertedRow);
+              return revertedRow;
+            }
+            return r;
+          })
+        );
+
+        const modKey = `${entry.id}_${entry.col}`;
+        setModifiedCells((prev) => {
+          const copy = { ...prev };
+          if (copy[modKey] === entry.oldVal || copy[modKey] === entry.newVal) {
+            delete copy[modKey];
           }
-          return r;
-        })
-      );
+          return copy;
+        });
 
-      const modKey = `${entry.id}_${entry.col}`;
-      setModifiedCells((prev) => {
-        const copy = { ...prev };
-        if (copy[modKey] === entry.oldVal || copy[modKey] === entry.newVal) {
-          delete copy[modKey];
-        }
-        return copy;
-      });
-
-      setHistory((prev) =>
-        prev.map((h) => (h.entryId === entry.entryId ? { ...h, reverted: true } : h))
-      );
-      showToast(`تم التراجع عن تعديل (${entry.colLabel || entry.col})`);
+        setHistory((prev) =>
+          prev.map((h) => (h.entryId === entry.entryId ? { ...h, reverted: true } : h))
+        );
+        showToast(`تم التراجع عن تعديل (${entry.colLabel || entry.col})`);
+      } catch (err: any) {
+        showToast(`فشل حفظ التراجع في القاعدة: ${err?.message || err}`);
+      }
     },
-    [showToast]
+    [invoices, showToast]
   );
 
   // Undo implementation (Ctrl+Z & header undo button) — reverts the latest non-reverted entry
@@ -2496,99 +2517,150 @@ export default function App() {
     const targetIds = new Set(items.map((i) => i.id));
     setPendingBulkConfirm(null);
 
-    runWithSupervisor(() => {
+    runWithSupervisor(async () => {
       const modUpdates: Record<string, string> = {};
       const historyEntries: ActionHistoryEntry[] = [];
+      const rowSnapshots = new Map<number, InvoiceRow>();
+      const pendingPatches: Array<{
+        id: number;
+        patch: Partial<InvoiceRow>;
+        updated: InvoiceRow;
+        entries: ActionHistoryEntry[];
+      }> = [];
 
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (!targetIds.has(r._id)) return r;
+      invoices.forEach((r) => {
+        if (!targetIds.has(r._id)) return;
+        rowSnapshots.set(r._id, r);
 
-          let nextRep = r.rep;
-          let nextStatus = r.status;
-          let nextAdjusted = String(r.adjustedPrice || "");
-          let nextReason = String(r.statusReason || "");
-          const eventParts: string[] = [];
+        let nextRep = r.rep;
+        let nextStatus = r.status;
+        let nextAdjusted = String(r.adjustedPrice || "");
+        let nextReason = String(r.statusReason || "");
+        const eventParts: string[] = [];
+        const patch: Partial<InvoiceRow> = {
+          employeeName: supervisorNameRef.current,
+        };
+        const rowEntries: ActionHistoryEntry[] = [];
 
-          if (repName && (r.rep || "").trim() !== repName) {
-            modUpdates[`${r._id}_rep`] = r.rep;
-            historyEntries.push(
+        if (repName && (r.rep || "").trim() !== repName) {
+          modUpdates[`${r._id}_rep`] = r.rep;
+          rowEntries.push(
+            buildHistoryEntry({
+              actionType: "bulk_update",
+              row: r,
+              id: r._id,
+              col: "rep",
+              colLabel: getColumnDisplayLabel("rep"),
+              oldVal: r.rep || "",
+              newVal: repName,
+              eventLabel: target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي",
+            })
+          );
+          nextRep = repName;
+          patch.rep = repName;
+          eventParts.push("مندوب");
+        }
+
+        if (statusName) {
+          const oldStatus = (r.status || "").trim();
+          const isRule1Source = isSourceForRule1(oldStatus);
+          const isRule1Target = isTargetForRule1(statusName);
+          const isRule2Source = isSourceForRule2(oldStatus);
+
+          if (isRule1Source && isRule1Target) {
+            nextAdjusted = String(r.amount || "");
+          } else if (isRule2Source) {
+            nextAdjusted = "";
+            nextReason = "";
+          }
+
+          if (oldStatus !== statusName) {
+            modUpdates[`${r._id}_status`] = r.status;
+            rowEntries.push(
               buildHistoryEntry({
                 actionType: "bulk_update",
                 row: r,
                 id: r._id,
-                col: "rep",
-                colLabel: getColumnDisplayLabel("rep"),
-                oldVal: r.rep || "",
-                newVal: repName,
+                col: "status",
+                colLabel: getColumnDisplayLabel("status"),
+                oldVal: r.status || "",
+                newVal: statusName,
                 eventLabel: target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي",
               })
             );
-            nextRep = repName;
-            eventParts.push("مندوب");
+            nextStatus = statusName;
+            patch.status = statusName;
+            eventParts.push("حالة");
           }
-
-          if (statusName) {
-            const oldStatus = (r.status || "").trim();
-            const isRule1Source = isSourceForRule1(oldStatus);
-            const isRule1Target = isTargetForRule1(statusName);
-            const isRule2Source = isSourceForRule2(oldStatus);
-
-            if (isRule1Source && isRule1Target) {
-              nextAdjusted = String(r.amount || "");
-            } else if (isRule2Source) {
-              nextAdjusted = "";
-              nextReason = "";
-            }
-
-            if (oldStatus !== statusName) {
-              modUpdates[`${r._id}_status`] = r.status;
-              historyEntries.push(
-                buildHistoryEntry({
-                  actionType: "bulk_update",
-                  row: r,
-                  id: r._id,
-                  col: "status",
-                  colLabel: getColumnDisplayLabel("status"),
-                  oldVal: r.status || "",
-                  newVal: statusName,
-                  eventLabel: target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي",
-                })
-              );
-              nextStatus = statusName;
-              eventParts.push("حالة");
-            }
-            if (nextAdjusted !== String(r.adjustedPrice || "")) {
-              modUpdates[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
-            }
-            if (nextReason !== String(r.statusReason || "")) {
-              modUpdates[`${r._id}_statusReason`] = String(r.statusReason || "");
-            }
+          if (nextAdjusted !== String(r.adjustedPrice || "")) {
+            modUpdates[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
+            patch.adjustedPrice = nextAdjusted;
           }
+          if (nextReason !== String(r.statusReason || "")) {
+            modUpdates[`${r._id}_statusReason`] = String(r.statusReason || "");
+            patch.statusReason = nextReason;
+          }
+        }
 
-          const updated: InvoiceRow = {
-            ...r,
-            rep: nextRep,
-            status: nextStatus,
-            adjustedPrice: nextAdjusted,
-            statusReason: nextReason,
-            employeeName: supervisorNameRef.current,
-            event:
-              eventParts.length > 0
-                ? target === "modal"
-                  ? `تعديل جماعي (${eventParts.join(" و")})`
-                  : `تحديث ${eventParts.join(" و")} جماعي`
-                : r.event,
-          };
-          updated._search = buildSearchIndex(updated);
-          return updated;
-        })
-      );
+        if (eventParts.length === 0) return;
 
-      if (Object.keys(modUpdates).length > 0) {
+        patch.event =
+          target === "modal"
+            ? `تعديل جماعي (${eventParts.join(" و")})`
+            : `تحديث ${eventParts.join(" و")} جماعي`;
+
+        const updated: InvoiceRow = {
+          ...r,
+          rep: nextRep,
+          status: nextStatus,
+          adjustedPrice: nextAdjusted,
+          statusReason: nextReason,
+          employeeName: supervisorNameRef.current,
+          event: patch.event,
+        };
+        updated._search = buildSearchIndex(updated);
+
+        pendingPatches.push({ id: r._id, patch, updated, entries: rowEntries });
+      });
+
+      if (pendingPatches.length === 0) return;
+
+      const updatedMap = new Map(pendingPatches.map((p) => [p.id, p.updated]));
+      setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+
+      const failedIds = new Set<number>();
+      let firstErr = "";
+
+      for (const p of pendingPatches) {
+        try {
+          await updateInvoiceFields(p.id, p.patch);
+          historyEntries.push(...p.entries);
+        } catch (err: any) {
+          failedIds.add(p.id);
+          if (!firstErr) firstErr = err?.message || String(err);
+        }
+      }
+
+      if (failedIds.size > 0) {
+        setInvoices((prev) =>
+          prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
+        );
+        showToast(
+          `فشل تحديث ${failedIds.size} شحنة في القاعدة (تم إرجاع قيمها): ${firstErr}`
+        );
+      } else {
+        showToast(`تم حفظ التحديث الجماعي لـ ${pendingPatches.length} شحنة`);
+      }
+
+      const okModUpdates: Record<string, string> = {};
+      Object.entries(modUpdates).forEach(([k, v]) => {
+        const rid = Number(k.split("_")[0]);
+        if (!failedIds.has(rid)) okModUpdates[k] = v;
+      });
+      if (Object.keys(okModUpdates).length > 0) {
         setModifiedCells((prevMod) => {
           const copy = { ...prevMod };
-          Object.entries(modUpdates).forEach(([k, v]) => {
+          Object.entries(okModUpdates).forEach(([k, v]) => {
             if (!(k in copy)) copy[k] = v;
           });
           return copy;
@@ -2914,78 +2986,124 @@ export default function App() {
       if (targetRowIds.size === 0) return 0;
       const cleanedNewVal = newValue.trim();
       const colLabel = getColumnDisplayLabel(colKey);
-      const historyEntries: ActionHistoryEntry[] = [];
-      const modUpdates: Record<string, string> = {};
-      let changedCount = 0;
+      const pendingItems: Array<{
+        original: InvoiceRow;
+        updated: InvoiceRow;
+        patch: Partial<InvoiceRow>;
+        mods: Record<string, string>;
+        entry: ActionHistoryEntry;
+      }> = [];
 
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (!targetRowIds.has(r._id)) return r;
-          const oldVal = String((r as any)[colKey] || "");
-          if (oldVal === cleanedNewVal) return r;
+      invoices.forEach((r) => {
+        if (!targetRowIds.has(r._id)) return;
+        const oldVal = String((r as any)[colKey] || "");
+        if (oldVal === cleanedNewVal) return;
 
-          changedCount++;
-          const updated: InvoiceRow = { ...r };
+        const updated: InvoiceRow = { ...r };
+        const patch: Partial<InvoiceRow> = {
+          employeeName: supervisorNameRef.current,
+          event: eventLabel,
+        };
+        const mods: Record<string, string> = {};
+
+        if (colKey === "status") {
           let nextAdjusted = String(updated.adjustedPrice || "");
           let nextReason = String(updated.statusReason || "");
-
-          if (colKey === "status") {
-            const isRule1Source = isSourceForRule1(oldVal);
-            const isRule1Target = isTargetForRule1(cleanedNewVal);
-            const isRule2Source = isSourceForRule2(oldVal);
-            if (isRule1Source && isRule1Target) {
-              nextAdjusted = String(r.amount || "");
-            } else if (isRule2Source) {
-              nextAdjusted = "";
-              nextReason = "";
-            }
-            updated.adjustedPrice = nextAdjusted;
-            updated.statusReason = nextReason;
-            if (nextAdjusted !== String(r.adjustedPrice || "")) {
-              modUpdates[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
-            }
-            if (nextReason !== String(r.statusReason || "")) {
-              modUpdates[`${r._id}_statusReason`] = String(r.statusReason || "");
-            }
+          const isRule1Source = isSourceForRule1(oldVal);
+          const isRule1Target = isTargetForRule1(cleanedNewVal);
+          const isRule2Source = isSourceForRule2(oldVal);
+          if (isRule1Source && isRule1Target) {
+            nextAdjusted = String(r.amount || "");
+          } else if (isRule2Source) {
+            nextAdjusted = "";
+            nextReason = "";
           }
+          updated.adjustedPrice = nextAdjusted;
+          updated.statusReason = nextReason;
+          if (nextAdjusted !== String(r.adjustedPrice || "")) {
+            mods[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
+            patch.adjustedPrice = nextAdjusted;
+          }
+          if (nextReason !== String(r.statusReason || "")) {
+            mods[`${r._id}_statusReason`] = String(r.statusReason || "");
+            patch.statusReason = nextReason;
+          }
+        }
 
-          (updated as any)[colKey] = cleanedNewVal;
-          updated.employeeName = supervisorNameRef.current;
-          updated.event = eventLabel;
-          updated._search = buildSearchIndex(updated);
+        (updated as any)[colKey] = cleanedNewVal;
+        (patch as any)[colKey] = cleanedNewVal;
+        updated.employeeName = supervisorNameRef.current;
+        updated.event = eventLabel;
+        updated._search = buildSearchIndex(updated);
+        mods[`${r._id}_${colKey}`] = oldVal;
 
-          modUpdates[`${r._id}_${colKey}`] = oldVal;
-          historyEntries.push(
-            buildHistoryEntry({
-              actionType: "cell_edit",
-              row: r,
-              id: r._id,
-              col: colKey,
-              colLabel,
-              oldVal,
-              newVal: cleanedNewVal,
-              eventLabel,
-            })
-          );
-          return updated;
-        })
-      );
-
-      if (Object.keys(modUpdates).length > 0) {
-        setModifiedCells((prevMod) => {
-          const copy = { ...prevMod };
-          Object.entries(modUpdates).forEach(([k, v]) => {
-            if (!(k in copy)) copy[k] = v;
-          });
-          return copy;
+        pendingItems.push({
+          original: r,
+          updated,
+          patch,
+          mods,
+          entry: buildHistoryEntry({
+            actionType: "cell_edit",
+            row: r,
+            id: r._id,
+            col: colKey,
+            colLabel,
+            oldVal,
+            newVal: cleanedNewVal,
+            eventLabel,
+          }),
         });
-      }
-      if (historyEntries.length > 0) {
-        setHistory((prev) => [...prev, ...historyEntries]);
-      }
-      return changedCount;
+      });
+
+      if (pendingItems.length === 0) return 0;
+
+      const updatedMap = new Map(pendingItems.map((i) => [i.updated._id, i.updated]));
+      setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+
+      (async () => {
+        const failedIds = new Set<number>();
+        const origMap = new Map(pendingItems.map((i) => [i.original._id, i.original]));
+        const okEntries: ActionHistoryEntry[] = [];
+        const okMods: Record<string, string> = {};
+        let firstErr = "";
+
+        for (const item of pendingItems) {
+          try {
+            await updateInvoiceFields(item.original._id, item.patch);
+            okEntries.push(item.entry);
+            Object.assign(okMods, item.mods);
+          } catch (err: any) {
+            failedIds.add(item.original._id);
+            if (!firstErr) firstErr = err?.message || String(err);
+          }
+        }
+
+        if (failedIds.size > 0) {
+          setInvoices((prev) =>
+            prev.map((r) => (failedIds.has(r._id) ? origMap.get(r._id) || r : r))
+          );
+          showToast(
+            `فشل حفظ ${failedIds.size} صف في القاعدة (تم التراجع): ${firstErr}`
+          );
+        }
+
+        if (Object.keys(okMods).length > 0) {
+          setModifiedCells((prevMod) => {
+            const copy = { ...prevMod };
+            Object.entries(okMods).forEach(([k, v]) => {
+              if (!(k in copy)) copy[k] = v;
+            });
+            return copy;
+          });
+        }
+        if (okEntries.length > 0) {
+          setHistory((prev) => [...prev, ...okEntries]);
+        }
+      })();
+
+      return pendingItems.length;
     },
-    [buildHistoryEntry, getColumnDisplayLabel]
+    [invoices, buildHistoryEntry, getColumnDisplayLabel, showToast]
   );
 
   const applyColumnValueToRows = useCallback(
@@ -3385,45 +3503,70 @@ export default function App() {
     }
     const idsToDelete = new Set<number>(Array.from(selectedRowIds) as number[]);
     const rowsToDelete = invoices.filter((r) => idsToDelete.has(r._id));
-    const deletedCount = rowsToDelete.length;
     setIsDeleteConfirmOpen(false);
 
-    runWithSupervisor(() => {
-      const deleteHistoryEntries = rowsToDelete.map((row) =>
-        buildHistoryEntry({
-          actionType: "delete",
-          row,
-          id: row._id,
-          col: "row",
-          colLabel: "حذف شحنة",
-          oldVal: row.code || row.customerName || "",
-          newVal: "محذوفة",
-          eventLabel: "حذف من الجدول",
-          deletedRow: { ...row },
-          deletedRowStyle: rowStyles[row._id] ? { ...rowStyles[row._id] } : undefined,
-        })
-      );
-
+    runWithSupervisor(async () => {
+      // Optimistically remove from view
       setInvoices((prev) => prev.filter((r) => !idsToDelete.has(r._id)));
       setSelectedRowIds(new Set());
-      setRowStyles((prev) => {
-        const next = { ...prev };
-        idsToDelete.forEach((id: number) => {
-          delete next[id];
-        });
-        return next;
-      });
-      if (deleteHistoryEntries.length > 0) {
-        setHistory((prev) => [...prev, ...deleteHistoryEntries]);
+
+      const deletedEntries: ActionHistoryEntry[] = [];
+      const failedRows: InvoiceRow[] = [];
+      let firstErr = "";
+
+      for (const row of rowsToDelete) {
+        try {
+          await deleteInvoiceById(row._id);
+          deletedEntries.push(
+            buildHistoryEntry({
+              actionType: "delete",
+              row,
+              id: row._id,
+              col: "row",
+              colLabel: "حذف شحنة",
+              oldVal: row.code || row.customerName || "",
+              newVal: "محذوفة",
+              eventLabel: "حذف من الجدول",
+              deletedRow: { ...row },
+              deletedRowStyle: rowStyles[row._id] ? { ...rowStyles[row._id] } : undefined,
+            })
+          );
+        } catch (err: any) {
+          failedRows.push(row);
+          if (!firstErr) firstErr = err?.message || String(err);
+        }
       }
+
+      if (deletedEntries.length > 0) {
+        const deletedIds = new Set(deletedEntries.map((e) => e.id));
+        setRowStyles((prev) => {
+          const next = { ...prev };
+          deletedIds.forEach((id: number) => {
+            delete next[id];
+          });
+          return next;
+        });
+        setHistory((prev) => [...prev, ...deletedEntries]);
+      }
+
+      if (failedRows.length > 0) {
+        setInvoices((prev) =>
+          [...prev, ...failedRows].sort((a, b) => a._id - b._id)
+        );
+        showToast(
+          `فشل حذف ${failedRows.length} شحنة من القاعدة (تم إبقاؤها): ${firstErr}`
+        );
+      } else {
+        showToast(`تم حذف ${deletedEntries.length} شحنة من قاعدة البيانات بنجاح`);
+      }
+
       if (activeCell && idsToDelete.has(activeCell.rowId)) {
         setActiveCell(null);
       }
-      showToast(`تم حذف ${deletedCount} شحنة بنجاح`);
     });
   };
 
-  // Generate unique custom serial codes for invoices that lack shipment keys
+  // Generate unique custom serial codes (YYMMDD-XXXXXX) for invoices that lack shipment keys
   const autoGenerateMissingCodes = () => {
     const targets = invoices.filter((row) => !row.code || !row.code.trim());
     if (targets.length === 0) {
@@ -3444,61 +3587,88 @@ export default function App() {
     setIsGenCodeModalOpen(false);
 
     runWithSupervisor(async () => {
-      let timestamp = Date.now().toString().slice(-4);
-      let count = 0;
-      const newModifiedCells = { ...modifiedCells };
-      const codeHistoryEntries: ActionHistoryEntry[] = [];
+      const existingCodes = new Set<string>(
+        invoices.map((r) => (r.code || "").trim()).filter(Boolean)
+      );
+      const targets = invoices.filter((r) => !r.code || !r.code.trim());
+      if (targets.length === 0) return;
 
-      const updatedInvoices = invoices.map((r) => {
-        if (!r.code || !r.code.trim()) {
-          count++;
-          const salt = Math.random().toString(36).substring(2, 6).toUpperCase();
-          const autoCode = `INV-${timestamp}-${salt}-${r._id}`;
-
-          const modKey = `${r._id}_code`;
-          newModifiedCells[modKey] = modifiedCells[modKey] || r.code || "";
-
-          const updated = {
-            ...r,
-            code: autoCode,
-            employeeName: supervisorNameRef.current,
-            event: "توليد كود تلقائي"
-          };
-          updated._search = buildSearchIndex(updated);
-          codeHistoryEntries.push(
-            buildHistoryEntry({
-              actionType: "code_gen",
-              row: updated,
-              id: r._id,
-              col: "code",
-              colLabel: getColumnDisplayLabel("code"),
-              oldVal: r.code || "",
-              newVal: autoCode,
-              eventLabel: "توليد كود تلقائي",
-            })
-          );
-          return updated;
-        }
-        return r;
+      const generatedMap = new Map<number, string>();
+      targets.forEach((r) => {
+        generatedMap.set(r._id, generateShipmentCode(existingCodes));
       });
 
-      if (count > 0) {
-        setModifiedCells(newModifiedCells);
-        setInvoices(updatedInvoices);
-        if (codeHistoryEntries.length > 0) {
-          setHistory((prev) => [...prev, ...codeHistoryEntries]);
+      const okEntries: ActionHistoryEntry[] = [];
+      const okMods: Record<string, string> = {};
+      const succeededIds = new Map<number, string>();
+      let failedCount = 0;
+      let firstErr = "";
+
+      setIsLoading(true);
+      try {
+        for (const r of targets) {
+          const autoCode = generatedMap.get(r._id)!;
+          try {
+            await updateInvoiceFields(r._id, {
+              code: autoCode,
+              employeeName: supervisorNameRef.current,
+              event: "توليد كود تلقائي",
+            });
+            succeededIds.set(r._id, autoCode);
+            okMods[`${r._id}_code`] = r.code || "";
+            okEntries.push(
+              buildHistoryEntry({
+                actionType: "code_gen",
+                row: { ...r, code: autoCode },
+                id: r._id,
+                col: "code",
+                colLabel: getColumnDisplayLabel("code"),
+                oldVal: r.code || "",
+                newVal: autoCode,
+                eventLabel: "توليد كود تلقائي",
+              })
+            );
+          } catch (err: any) {
+            failedCount++;
+            if (!firstErr) firstErr = err?.message || String(err);
+          }
         }
-        await saveInvoicesToDB(updatedInvoices);
-        
-        // Show custom success dialog
-        setGenCodeSuccessCount(count);
-        setIsGenCodeAlert(true);
-        setIsGenCodeModalOpen(true);
+
+        if (succeededIds.size > 0) {
+          setInvoices((prev) =>
+            prev.map((r) => {
+              const newCode = succeededIds.get(r._id);
+              if (!newCode) return r;
+              const updated = {
+                ...r,
+                code: newCode,
+                employeeName: supervisorNameRef.current,
+                event: "توليد كود تلقائي",
+              };
+              updated._search = buildSearchIndex(updated);
+              return updated;
+            })
+          );
+          setModifiedCells((prev) => ({ ...prev, ...okMods }));
+          setHistory((prev) => [...prev, ...okEntries]);
+
+          setGenCodeSuccessCount(succeededIds.size);
+          setIsGenCodeAlert(true);
+          setIsGenCodeModalOpen(true);
+        }
+
+        if (failedCount > 0) {
+          showToast(
+            `فشل توليد كود لـ ${failedCount} شحنة في القاعدة: ${firstErr}`
+          );
+        }
+      } finally {
+        setIsLoading(false);
       }
     });
   };
 
-  // Save to database background and export ONLY the visible (filtered) invoices to device
+  // Export ONLY the visible (filtered) invoices to Excel file
   const saveWorkToDevice = async () => {
     if (filteredInvoices.length === 0) {
       alert("لا توجد شحنات ظاهرة لتصديرها.");
@@ -3506,13 +3676,6 @@ export default function App() {
     }
     setIsLoading(true);
     try {
-      // Re-save total invoices to indexedDB background so edits are never lost
-      if (invoices.length > 0) {
-        await saveInvoicesToDB(invoices);
-        await setMetadata("last_file_name", fileName);
-        setModifiedCells({});
-      }
-      
       // Export ONLY VISIBLE invoices
       const ws = XLSX.utils.json_to_sheet(
         filteredInvoices.map((r) => {
@@ -4660,12 +4823,28 @@ export default function App() {
     }
   };
 
+  if (isAuthChecking) {
+    return (
+      <div
+        className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center gap-3"
+        dir="rtl"
+      >
+        <LightShippingLogo />
+        <div className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+          <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
+          <span>جاري التحقق من الجلسة...</span>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <LoginPage
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
         onLoginSuccess={handleLoginSuccess}
+        externalError={authError}
       />
     );
   }
@@ -4674,13 +4853,13 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col transition-colors duration-200">
       
       {/* Top Header Panel */}
-      <header className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between">
+      <header className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <LightShippingLogo />
           {fileName ? (
-            <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/20 px-3 py-1.5 border border-emerald-200/50 dark:border-emerald-900/30 rounded-xl text-emerald-805 dark:text-emerald-300 shadow-sm max-w-[180px] sm:max-w-xs md:max-w-md truncate" title={fileName}>
+            <div className="hidden md:flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/20 px-3 py-1.5 border border-emerald-200/50 dark:border-emerald-900/30 rounded-xl text-emerald-800 dark:text-emerald-300 shadow-sm max-w-xs truncate" title={fileName}>
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
-              <span className="font-mono text-xs font-extrabold leading-none truncate block select-all" dir="ltr">
+              <span className="text-xs font-extrabold leading-none truncate block">
                 {fileName}
               </span>
             </div>
@@ -4689,19 +4868,16 @@ export default function App() {
 
         {/* Global Action Tools */}
         <div className="flex items-center gap-2">
-          {/* Employee Name Box */}
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs">
-            <User className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-500 dark:text-slate-400">المُشرف:</span>
-            <input 
-              type="text" 
-              value={employeeName} 
-              onChange={(e) => {
-                setEmployeeName(e.target.value);
-                setMetadata("employee_name", e.target.value);
-              }}
-              className="font-bold text-slate-800 dark:text-slate-100 w-20 bg-transparent focus:outline-none focus:border-b focus:border-blue-500" 
-            />
+          {/* Authenticated User Badge (username from Supabase users table) */}
+          <div
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+            title={authUser ? `${authUser.username} (${authUser.role})` : ""}
+          >
+            <User className="w-3.5 h-3.5 text-blue-500" />
+            <span className="text-slate-500 dark:text-slate-400">الموظف:</span>
+            <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate max-w-[120px]">
+              {employeeName}
+            </span>
           </div>
 
           <button
@@ -4987,12 +5163,13 @@ export default function App() {
               {invoices.length > 0 && (
                 <>
                   <button
-                    onClick={saveChangesDirect}
-                    className="w-full py-2 px-3 text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer"
-                    title="حفظ التعديلات في الملف الأصلي مباشرة"
+                    onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                    disabled={isDataLoading}
+                    className="w-full py-2 px-3 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer"
+                    title="تحديث البيانات من قاعدة البيانات"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>حفظ التعديلات في الملف</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
+                    <span>تحديث من القاعدة</span>
                   </button>
 
                   <div className="grid grid-cols-2 gap-2 mt-1">
@@ -5290,12 +5467,13 @@ export default function App() {
                   <>
                     <button
                       type="button"
-                      onClick={saveChangesDirect}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                      title="حفظ التعديلات في الملف الأصلي مباشرة"
+                      onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                      disabled={isDataLoading}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                      title="تحديث البيانات من قاعدة البيانات"
                     >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>حفظ</span>
+                      <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
+                      <span>تحديث</span>
                     </button>
 
                     <div className="relative shrink-0">
@@ -5365,6 +5543,44 @@ export default function App() {
                 <div className="hidden lg:block h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
               </>
             )}
+
+            {/* Daily Filter Dropdown ("اليومية") + Refresh */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <label
+                htmlFor="daily-filter-select"
+                className="text-xs font-extrabold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+              >
+                اليومية:
+              </label>
+              <select
+                id="daily-filter-select"
+                value={selectedDaily}
+                disabled={isDataLoading}
+                onChange={(e) => {
+                  const nextDaily = e.target.value;
+                  setSelectedDaily(nextDaily);
+                  loadInvoicesFromSupabase(nextDaily, false);
+                }}
+                className="px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 cursor-pointer max-w-[190px]"
+              >
+                <option value={ALL_DAILIES_VALUE}>الكل</option>
+                {availableDailies.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                disabled={isDataLoading}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
+                aria-label="تحديث"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin text-blue-600" : ""}`} />
+              </button>
+            </div>
 
             {/* Instant Search Input */}
             <div className="relative flex-1 min-w-[200px]">
@@ -5514,8 +5730,42 @@ export default function App() {
             </div>
           )}
 
-          {/* Quick instructions and file drop zone overlay */}
-          {invoices.length === 0 ? (
+          {/* Loading / Error / Empty States from Supabase */}
+          {isDataLoading ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-10 text-center gap-3">
+              <RefreshCw className="w-9 h-9 text-blue-600 animate-spin" />
+              <h3 className="text-base font-extrabold text-slate-800 dark:text-white">
+                جاري تحميل الشحنات من قاعدة البيانات...
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {selectedDaily === ALL_DAILIES_VALUE
+                  ? "يتم جلب جميع السجلات على دفعات من 1000 صف"
+                  : `يومية: ${selectedDaily}`}
+              </p>
+            </div>
+          ) : dataError ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-10 text-center gap-4">
+              <div className="w-16 h-16 rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                <AlertCircle className="w-8 h-8" />
+              </div>
+              <div className="space-y-1 max-w-md">
+                <h3 className="text-base font-extrabold text-slate-800 dark:text-white">
+                  تعذر تحميل البيانات
+                </h3>
+                <p className="text-xs font-bold text-rose-600 dark:text-rose-400 leading-relaxed">
+                  {dataError}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                className="px-5 py-2.5 text-xs font-extrabold bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>إعادة المحاولة</span>
+              </button>
+            </div>
+          ) : invoices.length === 0 ? (
             <div 
               ref={dragRef}
               onDragOver={handleDragOver}
@@ -5530,9 +5780,13 @@ export default function App() {
                   <FileSpreadsheet className="w-10 h-10" />
                 </div>
                 <div className="space-y-2">
-                  <h3 className="text-xl font-extrabold text-slate-800 dark:text-white">بانتظار تحميل ملف الفواتير</h3>
+                  <h3 className="text-xl font-extrabold text-slate-800 dark:text-white">
+                    {selectedDaily === ALL_DAILIES_VALUE
+                      ? "لا توجد شحنات في قاعدة البيانات"
+                      : `لا توجد شحنات في يومية "${selectedDaily}"`}
+                  </h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
-                    اسحب وألقِ ملف الإكسل (تحتوي على 10,000 فاتورة أو أكثر) هنا لفرزها وترشيحها والتعديل الفوري عليها دون أي بطء.
+                    يمكنك رفع ملف إكسل جديد مباشرة إلى قاعدة البيانات أو سحب الملف وإفلاته هنا، أو تحديث البيانات.
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -5541,23 +5795,16 @@ export default function App() {
                     className="px-6 py-3 text-sm font-bold bg-blue-600 text-white rounded-xl shadow-lg shadow-blue-500/20 hover:bg-blue-700 transition-all flex items-center gap-2 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>إضافة بيانات / ملف إكسل</span>
+                    <span>إضافة بيانات / رفع إكسل</span>
                   </button>
-                  
-                  {isCachedFile && (
-                    <button
-                      onClick={() => {
-                        if (confirm("هل تود تنظيف كل الذاكرة المؤقتة وبدء كراس فارغ؟")) {
-                          clearDB();
-                          setInvoices([]);
-                          setFileName("");
-                        }
-                      }}
-                      className="px-4 py-3 text-sm font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 rounded-xl transition-all"
-                    >
-                      تنظيف الكاش المتراكم
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                    className="px-5 py-3 text-sm font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>تحديث</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -7073,13 +7320,27 @@ export default function App() {
       <AddDataModal
         isOpen={isAddDataModalOpen}
         onClose={() => setIsAddDataModalOpen(false)}
-        existingDailies={Array.from(
-          new Set(invoices.map((inv) => (inv.daily || "").trim()).filter(Boolean))
-        )}
+        existingDailies={availableDailies}
         hasExistingInvoices={invoices.length > 0}
         nextRowId={invoices.reduce((max, r) => Math.max(max, r._id), 0) + 1}
         onConfirmPaste={handleConfirmAddPastedData}
         onSelectExcelFile={handleOpenFileFlow}
+      />
+
+      {/* Safe Supabase Batched Upsert Modal (Excel & Pasted Shipments) */}
+      <ExcelUpsertModal
+        isOpen={pendingUpsert !== null}
+        sourceLabel={pendingUpsert?.sourceLabel || ""}
+        rawRows={pendingUpsert?.rawRows || []}
+        defaultDaily={pendingUpsert?.defaultDaily || ""}
+        currentUsername={employeeName}
+        onClose={() => setPendingUpsert(null)}
+        onSuccess={async (targetDailies, count) => {
+          const nextDaily = targetDailies[0] || selectedDaily;
+          setSelectedDaily(nextDaily);
+          await loadInvoicesFromSupabase(nextDaily, true);
+          showToast(`تم رفع ${count.toLocaleString("en-US")} شحنة وإعادة تحميل اليومية`);
+        }}
       />
 
       {/* Fast Before/After Confirmation Modal for Bulk Actions */}

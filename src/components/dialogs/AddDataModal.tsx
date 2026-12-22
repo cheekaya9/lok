@@ -888,40 +888,12 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
               )}
             </div>
 
-            {/* Append vs Replace + Auto-Generate Missing Codes */}
+            {/* Safe Merge Info + Auto-Generate Missing Codes */}
             <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
-              {hasExistingInvoices && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                    <Layers className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>طريقة الإضافة</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setImportMode("append")}
-                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
-                        importMode === "append"
-                          ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
-                          : "bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      إضافة على الحالي
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setImportMode("replace")}
-                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
-                        importMode === "replace"
-                          ? "bg-rose-50 dark:bg-rose-950/50 border-rose-400 dark:border-rose-700 text-rose-700 dark:text-rose-300"
-                          : "bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      استبدال الجدول
-                    </button>
-                  </div>
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                <span>الرفع الآمن إلى قاعدة البيانات (دمج تلقائي حسب اليومية والكود)</span>
+              </div>
 
               {/* Missing Codes Auto-Generation Confirmation */}
               <div className="pt-1">

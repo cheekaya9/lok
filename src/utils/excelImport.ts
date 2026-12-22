@@ -183,6 +183,7 @@ const COLUMN_NAME_MAP: Record<string, keyof InvoiceRow> = {
   "عمولة المندوب": "repCommission",
   "ثمن التقفيل": "closing",
   "التقفيل": "closing",
+  "تقفيل": "closing",
   "اليومية": "daily",
   "حدث": "event",
   "آخر حدث": "event",
