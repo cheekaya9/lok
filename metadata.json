@@ -1,0 +1,6 @@
+{
+  "name": "الباحث الفوري للفواتير",
+  "description": "نظام ذكي للبحث الفوري اللحظي في ملفات الإكسل الضخمة (أكثر من 10,000 فاتورة) وتعديلها محلياً بكفاءة بالغة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

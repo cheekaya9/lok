@@ -1,0 +1,160 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
+@import "tailwindcss";
+
+@variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Cairo", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-weight-normal: 600;
+  --font-weight-medium: 700;
+  --font-weight-semibold: 700;
+  --font-weight-bold: 800;
+  --font-weight-extrabold: 800;
+  --font-weight-black: 900;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.005em;
+  }
+
+  /* Keep shipment rows inside tables clean, balanced, and easy to scan */
+  tbody {
+    --font-weight-normal: 400;
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+    --font-weight-bold: 700;
+    --font-weight-extrabold: 700;
+    --font-weight-black: 800;
+    font-family: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, system-ui, sans-serif;
+    font-weight: 400;
+  }
+
+  tbody td {
+    font-family: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  table td,
+  table th {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes flash-fast {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 10px 4px rgba(245, 158, 11, 0.3);
+  }
+}
+
+@keyframes flash-fast-rose {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.7);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 10px 4px rgba(244, 63, 94, 0.3);
+  }
+}
+
+.animate-flash-fast {
+  animation: flash-fast 0.65s infinite ease-in-out;
+}
+
+.animate-flash-rose {
+  animation: flash-fast-rose 0.65s infinite ease-in-out;
+}
+
+@keyframes col-filter-flash {
+  0%, 100% {
+    background-color: rgba(217, 119, 6, 0.92);
+    box-shadow: inset 0 -3px 0 0 rgba(254, 240, 138, 1), inset 0 0 12px rgba(251, 191, 36, 0.45);
+  }
+  50% {
+    background-color: rgba(5, 150, 105, 1);
+    box-shadow: inset 0 -3px 0 0 rgba(253, 224, 71, 0.35), inset 0 0 0 rgba(251, 191, 36, 0);
+  }
+}
+
+@keyframes col-filter-flash-dark {
+  0%, 100% {
+    background-color: rgba(180, 83, 9, 0.95);
+    box-shadow: inset 0 -3px 0 0 rgba(253, 224, 71, 1), inset 0 0 14px rgba(251, 191, 36, 0.35);
+  }
+  50% {
+    background-color: rgba(4, 120, 87, 1);
+    box-shadow: inset 0 -3px 0 0 rgba(253, 224, 71, 0.3), inset 0 0 0 rgba(251, 191, 36, 0);
+  }
+}
+
+.animate-col-filter-flash {
+  animation: col-filter-flash 0.9s infinite ease-in-out;
+}
+
+.dark .animate-col-filter-flash {
+  animation: col-filter-flash-dark 0.9s infinite ease-in-out;
+}
+
+@keyframes filter-blink {
+  0%, 100% {
+    opacity: 1;
+    background-color: rgb(37 99 235);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.75), 0 2px 6px rgba(37, 99, 235, 0.35);
+    transform: scale(1);
+  }
+  20% {
+    opacity: 0.45;
+    background-color: rgb(29 78 216);
+    box-shadow: 0 0 0 5px rgba(59, 130, 246, 0);
+    transform: scale(1.02);
+  }
+  40% {
+    opacity: 1;
+    background-color: rgb(245 158 11);
+    box-shadow: 0 0 12px 3px rgba(245, 158, 11, 0.65);
+    transform: scale(1.03);
+  }
+  65%, 90% {
+    opacity: 1;
+    background-color: rgb(37 99 235);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+    transform: scale(1);
+  }
+}
+
+.animate-filter-blink {
+  animation: filter-blink 2.2s infinite ease-in-out;
+}
+
+.animate-filter-blink:hover {
+  animation: none;
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hide scrollbar for IE, Edge and Firefox */
+.no-scrollbar {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+
+
