@@ -374,15 +374,15 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         </div>
       </div>
 
-      {/* Accounts Table Card */}
-      <div className="flex-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col">
+      {/* Accounts List Separated by Role */}
+      <div className="flex-1 flex flex-col gap-4">
         {isLoading ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm py-16 flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
             <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
             <p className="text-xs font-extrabold">جاري تحميل الحسابات من قاعدة البيانات...</p>
           </div>
         ) : errorMsg ? (
-          <div className="py-14 px-6 flex flex-col items-center justify-center gap-3 text-center">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm py-14 px-6 flex flex-col items-center justify-center gap-3 text-center">
             <div className="w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center">
               <AlertCircle className="w-6 h-6" />
             </div>
@@ -402,7 +402,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             </button>
           </div>
         ) : filteredAccounts.length === 0 ? (
-          <div className="py-14 px-6 flex flex-col items-center justify-center gap-2 text-center">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm py-14 px-6 flex flex-col items-center justify-center gap-2 text-center">
             <Users className="w-10 h-10 text-slate-300 dark:text-slate-700" />
             <h3 className="text-sm font-extrabold text-slate-700 dark:text-slate-200">
               {accounts.length === 0
@@ -411,117 +411,142 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             </h3>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11.5px] font-extrabold text-slate-600 dark:text-slate-300">
-                  <th className="px-4 py-3 whitespace-nowrap">#</th>
-                  <th className="px-4 py-3 whitespace-nowrap">اسم المستخدم</th>
-                  <th className="px-4 py-3 whitespace-nowrap">رقم الموبايل</th>
-                  <th className="px-4 py-3 whitespace-nowrap">الصلاحية</th>
-                  <th className="px-4 py-3 whitespace-nowrap">الحالة</th>
-                  <th className="px-4 py-3 whitespace-nowrap text-center">الإجراءات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {filteredAccounts.map((acc, idx) => {
-                  const isSelf = String(acc.id) === String(currentUser.id);
-                  const roleClass =
-                    ROLE_BADGE_CLASSES[acc.role] || ROLE_BADGE_CLASSES.user;
+          (() => {
+            const roleOrder = ["admin", "manager", "supervisor", "rep", "user"];
+            const groups = new Map<string, UserAccountRow[]>();
+            filteredAccounts.forEach((acc) => {
+              const key = acc.role || "user";
+              const list = groups.get(key) || [];
+              list.push(acc);
+              groups.set(key, list);
+            });
+            const orderedRoles = Array.from(groups.keys()).sort((a, b) => {
+              const ia = roleOrder.indexOf(a);
+              const ib = roleOrder.indexOf(b);
+              if (ia !== -1 && ib !== -1) return ia - ib;
+              if (ia !== -1) return -1;
+              if (ib !== -1) return 1;
+              return a.localeCompare(b, "ar");
+            });
 
-                  return (
-                    <tr
-                      key={String(acc.id)}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="px-4 py-3 font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                        {idx + 1}
-                      </td>
-                      <td className="px-4 py-3 font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
-                            <UserRound className="w-3.5 h-3.5" />
-                          </span>
-                          <span>{acc.username || "—"}</span>
-                          {isSelf && (
-                            <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold">
-                              أنت
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" dir="ltr">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Phone className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{acc.phone || "—"}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold ${roleClass}`}
-                        >
-                          <Shield className="w-3 h-3" />
-                          <span>{getRoleLabel(acc.role)}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleApproved(acc)}
-                          disabled={togglingId === acc.id || (isSelf && acc.approved)}
-                          title={
-                            isSelf && acc.approved
-                              ? "لا يمكن تعطيل حسابك الحالي"
-                              : acc.approved
-                              ? "اضغط لتعطيل الحساب"
-                              : "اضغط لتفعيل الحساب"
-                          }
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                            acc.approved
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
-                              : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
-                          }`}
-                        >
-                          {togglingId === acc.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : acc.approved ? (
-                            <CheckCircle2 className="w-3 h-3" />
-                          ) : (
-                            <Clock className="w-3 h-3" />
-                          )}
-                          <span>{acc.approved ? "مفعّل" : "غير مفعّل"}</span>
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(acc)}
-                            className="px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            title="تعديل الحساب"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            <span>تعديل</span>
-                          </button>
+            return orderedRoles.map((roleKey) => {
+              const roleAccounts = groups.get(roleKey) || [];
+              const roleClass =
+                ROLE_BADGE_CLASSES[roleKey] || ROLE_BADGE_CLASSES.user;
 
-                          <button
-                            type="button"
-                            onClick={() => setPendingDelete(acc)}
-                            disabled={isSelf}
-                            className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                            title={isSelf ? "لا يمكنك حذف حسابك الحالي" : "حذف الحساب"}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>حذف</span>
-                          </button>
+              return (
+                <section
+                  key={roleKey}
+                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden"
+                >
+                  {/* Role Group Header */}
+                  <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-extrabold ${roleClass}`}
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        <span>{getRoleLabel(roleKey)}</span>
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-mono font-extrabold tabular-nums">
+                      {roleAccounts.length} حساب
+                    </span>
+                  </div>
+
+                  {/* Separated Account Cards Grid */}
+                  <div className="p-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {roleAccounts.map((acc) => {
+                      const isSelf = String(acc.id) === String(currentUser.id);
+                      return (
+                        <div
+                          key={String(acc.id)}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-950/40 p-3.5 flex flex-col gap-3 hover:border-blue-300 dark:hover:border-blue-700/70 transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                <UserRound className="w-4 h-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm font-black text-slate-900 dark:text-white truncate">
+                                    {acc.username || "—"}
+                                  </span>
+                                  {isSelf && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold shrink-0">
+                                      أنت
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className="mt-0.5 inline-flex items-center gap-1 text-xs font-mono font-bold text-slate-600 dark:text-slate-300"
+                                  dir="ltr"
+                                >
+                                  <Phone className="w-3 h-3 text-slate-400" />
+                                  <span>{acc.phone || "—"}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleApproved(acc)}
+                              disabled={togglingId === acc.id || (isSelf && acc.approved)}
+                              title={
+                                isSelf && acc.approved
+                                  ? "لا يمكن تعطيل حسابك الحالي"
+                                  : acc.approved
+                                  ? "اضغط لتعطيل الحساب"
+                                  : "اضغط لتفعيل الحساب"
+                              }
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-extrabold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0 ${
+                                acc.approved
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
+                                  : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+                              }`}
+                            >
+                              {togglingId === acc.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : acc.approved ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>{acc.approved ? "مفعّل" : "غير مفعّل"}</span>
+                            </button>
+                          </div>
+
+                          <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(acc)}
+                              className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              title="تعديل الحساب"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete(acc)}
+                              disabled={isSelf}
+                              className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={isSelf ? "لا يمكنك حذف حسابك الحالي" : "حذف الحساب"}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          </div>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            });
+          })()
         )}
       </div>
 
