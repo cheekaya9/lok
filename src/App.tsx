@@ -5071,26 +5071,18 @@ export default function App() {
 
         {/* Global Action Tools */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Authenticated User Badge (username from Supabase users table) */}
-          <div
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
-            title={authUser ? `${authUser.username} (${authUser.role})` : ""}
-          >
-            <User className="w-3.5 h-3.5 text-blue-500" />
-            <span className="text-slate-500 dark:text-slate-400">الموظف:</span>
-            <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate max-w-[120px]">
-              {employeeName}
-            </span>
-          </div>
-
+          {/* Authenticated User Badge (hidden on accounts page for a cleaner header) */}
           {activePage === "shipments" && (
-            <button
-              onClick={toggleStatsExpanded}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-              title={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
+            <div
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+              title={authUser ? `${authUser.username} (${authUser.role})` : ""}
             >
-              {isStatsExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
+              <User className="w-3.5 h-3.5 text-blue-500" />
+              <span className="text-slate-500 dark:text-slate-400">الموظف:</span>
+              <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate max-w-[120px]">
+                {employeeName}
+              </span>
+            </div>
           )}
 
           <button
@@ -5189,6 +5181,16 @@ export default function App() {
                     aria-label="مسح بالموبايل QR"
                   >
                     <QrCode className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleStatsExpanded}
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    title={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
+                    aria-label={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
+                  >
+                    {isStatsExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                 </>
               }
