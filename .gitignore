@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# أيقونة غلاف الويندوز يجب أن تُرفع
+!desktop-exe/build/
