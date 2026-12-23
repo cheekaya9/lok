@@ -952,8 +952,9 @@ export default function App() {
   const [isColumnsModalOpen, setIsColumnsModalOpen] = useState<boolean>(false);
 
   // Bulk update states
+  const [isBulkActionChooserOpen, setIsBulkActionChooserOpen] = useState<boolean>(false);
   const [isBulkUpdateModalOpen, setIsBulkUpdateModalOpen] = useState<boolean>(false);
-  const [bulkUpdateSearchField, setBulkUpdateSearchField] = useState<"m" | "code">("code");
+  const [bulkUpdateSearchField, setBulkUpdateSearchField] = useState<string>("code");
   const [bulkUpdateInputText, setBulkUpdateInputText] = useState<string>("");
   const [bulkModalRepInput, setBulkModalRepInput] = useState<string>("");
   const [bulkModalSelectedIds, setBulkModalSelectedIds] = useState<Set<number>>(new Set());
@@ -1938,22 +1939,31 @@ export default function App() {
 
   const filteredDeliveryStats = scopedStatCardsStats;
 
-  // Split pasted keys for bulk update
+  // Split pasted keys for bulk update (preserve spaces for non-code text columns)
   const bulkUpdateParsedValues = useMemo(() => {
-    return bulkUpdateInputText
-      .split(/[\n,\s\t]+/)
-      .map((val) => val.trim())
-      .filter((val) => val.length > 0);
-  }, [bulkUpdateInputText]);
+    const isSpaceDelimitedField =
+      bulkUpdateSearchField === "code" ||
+      bulkUpdateSearchField === "m" ||
+      bulkUpdateSearchField === "phone" ||
+      bulkUpdateSearchField === "altPhone";
+    const splitter = isSpaceDelimitedField ? /[\n,\s\t]+/ : /[\n,\t]+/;
+    const unique = new Set(
+      bulkUpdateInputText
+        .split(splitter)
+        .map((val) => val.trim())
+        .filter((val) => val.length > 0)
+    );
+    return Array.from(unique);
+  }, [bulkUpdateInputText, bulkUpdateSearchField]);
 
-  // Find matched invoices for bulk update
+  // Find matched invoices for bulk update across any selected column
   const bulkUpdateMatchedInvoices = useMemo(() => {
     if (bulkUpdateParsedValues.length === 0) return [];
+    const lookupSet = new Set(bulkUpdateParsedValues);
     return invoices.filter((row) => {
-      const valueToCompare = bulkUpdateSearchField === "m"
-        ? String(row.m || "").trim()
-        : String(row.code || "").trim();
-      return bulkUpdateParsedValues.includes(valueToCompare);
+      const rawVal = (row as unknown as Record<string, unknown>)[bulkUpdateSearchField];
+      const valueToCompare = String(rawVal ?? "").trim();
+      return valueToCompare !== "" && lookupSet.has(valueToCompare);
     });
   }, [invoices, bulkUpdateParsedValues, bulkUpdateSearchField]);
 
@@ -3531,6 +3541,7 @@ export default function App() {
 
       // Ignore shortcuts inside open modals (except Ctrl+S)
       if (
+        isBulkActionChooserOpen ||
         isBulkUpdateModalOpen ||
         isDeleteConfirmOpen ||
         isHistoryModalOpen ||
@@ -3649,6 +3660,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     isAuthenticated,
+    isBulkActionChooserOpen,
     isBulkUpdateModalOpen,
     isDeleteConfirmOpen,
     isHistoryModalOpen,
@@ -5218,17 +5230,6 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setIsQrModalOpen(true)}
-                    disabled={invoices.length === 0}
-                    className="p-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-900/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
-                    title="مسح بالموبايل QR"
-                    aria-label="مسح بالموبايل QR"
-                  >
-                    <QrCode className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={toggleStatsExpanded}
                     className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                     title={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
@@ -5504,9 +5505,9 @@ export default function App() {
                   </button>
 
                   <button
-                    onClick={() => setIsBulkUpdateModalOpen(true)}
+                    onClick={() => setIsBulkActionChooserOpen(true)}
                     className="col-span-2 py-2 px-3 text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer mt-1"
-                    title="تحديث جماعي لحالة أو مناديب الشحنات عن طريق لصق الأكواد"
+                    title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>تحديث جماعي</span>
@@ -5812,9 +5813,9 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setIsBulkUpdateModalOpen(true)}
+                    onClick={() => setIsBulkActionChooserOpen(true)}
                     className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                    title="تحديث جماعي لحالة أو مناديب الشحنات عن طريق لصق الأكواد"
+                    title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>تحديث جماعي</span>
@@ -6973,6 +6974,16 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={triggerLabelsPrint}
+                    className="px-2.5 py-1.5 bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold rounded-lg shadow-sm transition-all flex items-center gap-1 font-sans cursor-pointer"
+                    title={`طباعة الشحنات المحددة (${selectedRowIds.size})`}
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>طباعة</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleBulkDelete}
                     className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-300 dark:border-rose-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
                     title="حذف الشحنات المحددة"
@@ -6996,6 +7007,80 @@ export default function App() {
           );
         })()}
       </AnimatePresence>
+
+      {/* Bulk Update / QR Chooser Modal */}
+      {isBulkActionChooserOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setIsBulkActionChooserOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="اختيار إجراء التحديث الجماعي أو QR"
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
+            dir="rtl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-indigo-500 shrink-0" />
+                <span>اختر طريقة التحديث</span>
+              </h3>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                title="إغلاق"
+                onClick={() => setIsBulkActionChooserOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={invoices.length === 0}
+                onClick={() => {
+                  setIsBulkActionChooserOpen(false);
+                  setIsQrModalOpen(true);
+                }}
+                className="group p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 disabled:opacity-50 disabled:pointer-events-none transition-all flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer"
+              >
+                <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+                  <QrCode className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-sm font-black text-emerald-800 dark:text-emerald-200">QR</div>
+                  <div className="text-[11px] font-medium text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
+                    مسح الشحنات بالموبايل
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBulkActionChooserOpen(false);
+                  setIsBulkUpdateModalOpen(true);
+                }}
+                className="group p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/40 transition-all flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer"
+              >
+                <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+                  <RefreshCw className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-sm font-black text-indigo-800 dark:text-indigo-200">تحديث جماعي</div>
+                  <div className="text-[11px] font-medium text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
+                    لصق القيم وتحديث الشحنات
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Dynamic Bulk Update Modal */}
       {isBulkUpdateModalOpen && (
@@ -7027,31 +7112,31 @@ export default function App() {
             <div className="p-5 flex-1 overflow-y-auto flex flex-col gap-4 h-full">
               {/* Top Row: Paste area */}
               <div className="bg-slate-50/55 dark:bg-slate-950/20 p-4 border border-slate-150 dark:border-slate-805 rounded-xl shrink-0 max-w-3xl mx-auto w-full">
-                {/* Mode Select & Paste Text Area */}
+                {/* Column Select Dropdown & Paste Text Area */}
                 <div className="flex flex-col gap-2.5">
-                  <div className="flex bg-slate-100 dark:bg-slate-800 rounded-lg p-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setBulkUpdateSearchField("code")}
-                      className={`flex-1 py-1 px-3 text-xs font-bold rounded-md transition ${
-                        bulkUpdateSearchField === "code"
-                          ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+                    <label
+                      htmlFor="bulk-update-column-select"
+                      className="text-xs font-extrabold text-slate-700 dark:text-slate-200 shrink-0"
                     >
-                      كود الشحنة (code)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBulkUpdateSearchField("m")}
-                      className={`flex-1 py-1 px-3 text-xs font-bold rounded-md transition ${
-                        bulkUpdateSearchField === "m"
-                          ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                    >
-                      مُعرّف الشحنة (m)
-                    </button>
+                      المطابقة حسب العمود:
+                    </label>
+                    <div className="relative flex-1">
+                      <select
+                        id="bulk-update-column-select"
+                        value={bulkUpdateSearchField}
+                        onChange={(e) => setBulkUpdateSearchField(e.target.value)}
+                        className="w-full appearance-none pl-8 pr-3 py-2 text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
+                        dir="rtl"
+                      >
+                        {colConfigs.map((col) => (
+                          <option key={col.key} value={col.key}>
+                            {col.key === "m" ? "مُعرّف الشحنة (m)" : col.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    </div>
                   </div>
 
                   <div className="flex-1 flex flex-col min-h-[90px]">
@@ -7062,10 +7147,22 @@ export default function App() {
                       placeholder={
                         bulkUpdateSearchField === "code"
                           ? "أمثلة الأكواد:\nTR-2342-99\nTR-1192-23\nTR-4475-10"
-                          : "أمثلة الأرقام:\n1\n2\n3"
+                          : bulkUpdateSearchField === "m"
+                          ? "أمثلة الأرقام:\n1\n2\n3"
+                          : `الصق قيم "${
+                              colConfigs.find((c) => c.key === bulkUpdateSearchField)?.label ||
+                              bulkUpdateSearchField
+                            }" (كل قيمة في سطر أو مفصولة بفاصلة)`
                       }
-                      className="w-full h-24 p-2.5 text-xs font-mono bg-white border border-slate-200 dark:bg-slate-950 dark:border-slate-800 rounded-xl leading-relaxed text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-505 font-semibold font-mono"
-                      dir="ltr"
+                      className="w-full h-24 p-2.5 text-xs font-mono bg-white border border-slate-200 dark:bg-slate-950 dark:border-slate-800 rounded-xl leading-relaxed text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-505 font-semibold"
+                      dir={
+                        bulkUpdateSearchField === "code" ||
+                        bulkUpdateSearchField === "m" ||
+                        bulkUpdateSearchField === "phone" ||
+                        bulkUpdateSearchField === "altPhone"
+                          ? "ltr"
+                          : "rtl"
+                      }
                     />
                     <div className="mt-1 flex justify-between text-[10px] text-slate-450 dark:text-slate-500 font-bold font-sans">
                       <span>المدخلات الفريدة المقروءة: {bulkUpdateParsedValues.length}</span>
@@ -7111,7 +7208,7 @@ export default function App() {
                     <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 dark:text-slate-600">
                       <RefreshCw className="w-8 h-8 opacity-20 mb-2 animate-pulse" />
                       <p className="text-xs font-black">الجدول فارغ حالياً.</p>
-                      <p className="text-[10px] mt-1 text-slate-400">قم بلصق بعض الأكواد أو معرفات m في الأعلى للمطابقة الفورية وعرضها هنا.</p>
+                      <p className="text-[10px] mt-1 text-slate-400">قم بلصق قيم العمود المحدد في الأعلى للمطابقة الفورية وعرضها هنا.</p>
                     </div>
                   ) : (
                     <table className="w-full text-right border-collapse text-xs">
