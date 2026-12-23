@@ -86,8 +86,8 @@ export function parseNumericValue(val: unknown): NumericParseResult {
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     // Arabic decimal separator ٫ -> .
     .replace(/\u066B/g, ".")
-    // Arabic thousands separator ٬ and standard comma -> remove
-    .replace(/[\u066C,]/g, "")
+    // Normalize Arabic thousands separator ٬ -> , so it undergoes the same strict validation
+    .replace(/\u066C/g, ",")
     // Remove invisible directional marks & NBSP
     .replace(/[\u200E\u200F\u061C\u00A0]/g, " ")
     // Remove common currency text/symbols (Arabic & English)
@@ -110,14 +110,22 @@ export function parseNumericValue(val: unknown): NumericParseResult {
     };
   }
 
-  if (!/^[+-]?\d+(\.\d+)?$/.test(cleaned)) {
+  // Only accept commas when used as valid thousands separators (e.g., 1,250 or 12,500.75).
+  // Reject ambiguous or malformed uses such as 12,5, 1,23, ,250, 1234,567, or 1,,250.
+  const hasComma = cleaned.includes(",");
+  const isValidFormat = hasComma
+    ? /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(cleaned)
+    : /^[+-]?\d+(?:\.\d+)?$/.test(cleaned);
+
+  if (!isValidFormat) {
     return {
       value: null,
       error: `لا يمكن تحويل القيمة "${original}" إلى رقم`,
     };
   }
 
-  const parsed = Number(cleaned);
+  const normalizedNumber = hasComma ? cleaned.replace(/,/g, "") : cleaned;
+  const parsed = Number(normalizedNumber);
   if (!Number.isFinite(parsed)) {
     return {
       value: null,
