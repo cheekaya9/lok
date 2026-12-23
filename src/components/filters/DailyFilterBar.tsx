@@ -10,6 +10,7 @@ interface DailyFilterBarProps {
   isLoadingSummaries?: boolean;
   onModeChange: (nextMode: DailyArchiveMode) => void;
   onApplyDailies: (nextDailies: string[]) => void;
+  middle?: React.ReactNode;
   actions?: React.ReactNode;
 }
 
@@ -20,6 +21,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
   isLoadingSummaries = false,
   onModeChange,
   onApplyDailies,
+  middle,
   actions,
 }) => {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -110,11 +112,11 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
 
   return (
     <div
-      className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm px-2 py-1 flex flex-wrap items-center justify-between gap-2"
+      className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm px-2 py-1 flex flex-wrap lg:flex-nowrap items-center gap-2"
       dir="rtl"
     >
       {/* Right side: Segmented status buttons + compact Daily picker with anchored dropdown */}
-      <div className="flex items-center gap-2 min-w-0 flex-wrap sm:flex-nowrap">
+      <div className="flex items-center gap-1.5 shrink-0 flex-wrap sm:flex-nowrap">
         {/* Attached segmented buttons: نشطة (ن) | مؤرشفة (م) */}
         <div
           className="inline-flex items-stretch rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0"
@@ -163,7 +165,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
             onClick={toggleDropdown}
             aria-expanded={isDropdownOpen}
             aria-haspopup="dialog"
-            className={`w-[190px] sm:w-[230px] px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+            className={`w-[165px] sm:w-[195px] px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
               hasNoSelection
                 ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-400/70 dark:border-blue-500/60 text-blue-700 dark:text-blue-300 animate-daily-prompt"
                 : mode === "archived"
@@ -361,8 +363,11 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
         </div>
       </div>
 
-      {/* Left side: Inline table action buttons */}
-      {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
+      {/* Middle: Instant Search Input (takes remaining width) */}
+      {middle && <div className="flex-1 min-w-[160px] flex items-center gap-1.5">{middle}</div>}
+
+      {/* Left side: Clear Filters + Inline table action buttons */}
+      {actions && <div className="flex items-center gap-1 shrink-0 flex-wrap sm:flex-nowrap">{actions}</div>}
     </div>
   );
 };

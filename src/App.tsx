@@ -5111,7 +5111,7 @@ export default function App() {
         </div>
         </header>
 
-        {/* QQQ-style Sticky Daily Filter Bar (with inline table tools to save space) */}
+        {/* Unified Single Header Row: active/archived, daily picker, search, clear filters, and tools */}
         {activePage === "shipments" && (
           <div className="px-4 py-1.5 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-sm border-b border-slate-200/60 dark:border-slate-800/60">
             <DailyFilterBar
@@ -5121,12 +5121,59 @@ export default function App() {
               isLoadingSummaries={isSummariesLoading}
               onModeChange={handleDailyModeChange}
               onApplyDailies={handleApplyDailies}
+              middle={
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    disabled={isDataLoading || isSummariesLoading}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
+                    aria-label="تحديث"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        isDataLoading || isSummariesLoading ? "animate-spin text-blue-600" : ""
+                      }`}
+                    />
+                  </button>
+
+                  <div className="relative flex-1 min-w-[130px]">
+                    <input
+                      type="text"
+                      placeholder="🔍 ابدأ البحث الفوري اللحظي..."
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="w-full pr-8 pl-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 dark:text-white transition-all font-medium"
+                    />
+                    <Search className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  </div>
+                </>
+              }
               actions={
                 <>
                   <button
                     type="button"
+                    onClick={clearAllFilters}
+                    className={`px-2.5 py-1.5 text-[11.5px] font-bold border rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
+                      isFilterActive
+                        ? "border-rose-400 text-rose-700 bg-rose-100 hover:bg-rose-200 animate-flash-rose dark:bg-rose-950/55 dark:text-rose-250 dark:border-rose-800"
+                        : "border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 dark:border-rose-950/30 dark:bg-rose-950/20 dark:text-rose-400"
+                    }`}
+                    title="مسح كافة شروط البحث والتصفية المطبقة"
+                  >
+                    مسح الفلاتر ({activeFiltersCount})
+                  </button>
+
+                  <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
+
+                  <button
+                    type="button"
                     onClick={() => setIsStatCardsModalOpen(true)}
-                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                     title="خيارات ترتيب وعرض كروت الإحصائيات"
                     aria-label="خيارات ترتيب وعرض كروت الإحصائيات"
                   >
@@ -5136,7 +5183,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsHistoryModalOpen(true)}
-                    className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    className="relative p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                     title="عرض سجل التغييرات"
                     aria-label="عرض سجل التغييرات"
                   >
@@ -5151,7 +5198,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsColumnsModalOpen(true)}
-                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                     title="تنسيق الأعمدة"
                     aria-label="تنسيق الأعمدة"
                   >
@@ -5162,7 +5209,7 @@ export default function App() {
                     type="button"
                     onClick={() => setIsChartsModalOpen(true)}
                     disabled={invoices.length === 0}
-                    className="p-2 rounded-lg border border-blue-200/60 dark:border-blue-900/40 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
+                    className="p-1.5 rounded-lg border border-blue-200/60 dark:border-blue-900/40 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
                     title="لوحة التحليلات"
                     aria-label="لوحة التحليلات"
                   >
@@ -5173,7 +5220,7 @@ export default function App() {
                     type="button"
                     onClick={() => setIsQrModalOpen(true)}
                     disabled={invoices.length === 0}
-                    className="p-2 rounded-lg border border-emerald-200/60 dark:border-emerald-900/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
+                    className="p-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-900/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
                     title="مسح بالموبايل QR"
                     aria-label="مسح بالموبايل QR"
                   >
@@ -5183,7 +5230,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={toggleStatsExpanded}
-                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
                     title={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
                     aria-label={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
                   >
@@ -5669,162 +5716,113 @@ export default function App() {
             accept={EXCEL_ACCEPT_ATTRIBUTE}
           />
 
-          {/* Compact Workspace Header: expands with sidebar quick actions when collapsed */}
-          <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/60 dark:bg-slate-900/60">
-            {sidebarCollapsed && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsed(false)}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white border border-blue-500 dark:border-blue-400 rounded-lg transition-all flex items-center gap-1.5 text-xs font-extrabold cursor-pointer shrink-0 animate-filter-blink"
-                  title="إظهار التصفية السريعة الجانبية"
-                >
-                  <Filter className="w-3.5 h-3.5 shrink-0" />
-                  <span>التصفية</span>
-                  {sidebarSelectedFiltersCount > 0 && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-black bg-white text-blue-700 rounded-md leading-none font-mono">
-                      {sidebarSelectedFiltersCount}
-                    </span>
-                  )}
-                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsAddDataModalOpen(true)}
-                  className="px-2.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                  title="إضافة شحنات باللصق أو من ملف إكسل"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>إضافة</span>
-                </button>
-
-                {invoices.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleRefresh}
-                      disabled={isDataLoading || isSummariesLoading}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                      title="تحديث البيانات من قاعدة البيانات"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
-                      <span>تحديث</span>
-                    </button>
-
-                    <div className="relative shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-                        className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center gap-1 transition-all cursor-pointer"
-                        title="تصدير الشحنات"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>تصدير</span>
-                        <ChevronDown className="w-3 h-3 opacity-80" />
-                      </button>
-
-                      {isExportDropdownOpen && (
-                        <div className="absolute right-0 mt-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 flex flex-col gap-1 w-48 text-right">
-                          <button
-                            type="button"
-                            onClick={saveWorkToDevice}
-                            className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                          >
-                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                            <span>تصدير الشحنات الظاهرة</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => exportDividedFiles("rep")}
-                            className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                          >
-                            <User className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            <span>تصدير للمناديب (الظاهر)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => exportDividedFiles("sender")}
-                            className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                          >
-                            <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                            <span>تصدير للراسل (الظاهر)</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={triggerLabelsPrint}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                      title="طباعة بوليصات الفواتير المحددة للتوصيل"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>طباعة</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsBulkUpdateModalOpen(true)}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                      title="تحديث جماعي لحالة أو مناديب الشحنات عن طريق لصق الأكواد"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>تحديث جماعي</span>
-                    </button>
-                  </>
+          {/* Collapsed Sidebar Quick Actions Bar (hidden when sidebar is open to save vertical space) */}
+          {sidebarCollapsed && (
+            <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/60 dark:bg-slate-900/60">
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white border border-blue-500 dark:border-blue-400 rounded-lg transition-all flex items-center gap-1.5 text-xs font-extrabold cursor-pointer shrink-0 animate-filter-blink"
+                title="إظهار التصفية السريعة الجانبية"
+              >
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+                <span>التصفية</span>
+                {sidebarSelectedFiltersCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-black bg-white text-blue-700 rounded-md leading-none font-mono">
+                    {sidebarSelectedFiltersCount}
+                  </span>
                 )}
+                <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+              </button>
 
-                <div className="hidden lg:block h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
-              </>
-            )}
+              <button
+                type="button"
+                onClick={() => setIsAddDataModalOpen(true)}
+                className="px-2.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                title="إضافة شحنات باللصق أو من ملف إكسل"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة</span>
+              </button>
 
-            {/* Refresh button (re-fetches daily list + selected dailies shipments) */}
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={isDataLoading || isSummariesLoading}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-              title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
-              aria-label="تحديث"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  isDataLoading || isSummariesLoading ? "animate-spin text-blue-600" : ""
-                }`}
-              />
-            </button>
+              {invoices.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    disabled={isDataLoading || isSummariesLoading}
+                    className="px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                    title="تحديث البيانات من قاعدة البيانات"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
+                    <span>تحديث</span>
+                  </button>
 
-            {/* Instant Search Input */}
-            <div className="relative flex-1 min-w-[200px]">
-              <input
-                type="text"
-                placeholder="🔍 ابدأ البحث الفوري اللحظي..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full pr-9 pl-3 py-1.5 text-xs bg-white dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 dark:text-white transition-all font-medium"
-              />
-              <Search className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center gap-1 transition-all cursor-pointer"
+                      title="تصدير الشحنات"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>تصدير</span>
+                      <ChevronDown className="w-3 h-3 opacity-80" />
+                    </button>
+
+                    {isExportDropdownOpen && (
+                      <div className="absolute right-0 mt-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 flex flex-col gap-1 w-48 text-right">
+                        <button
+                          type="button"
+                          onClick={saveWorkToDevice}
+                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>تصدير الشحنات الظاهرة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => exportDividedFiles("rep")}
+                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                        >
+                          <User className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span>تصدير للمناديب (الظاهر)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => exportDividedFiles("sender")}
+                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                        >
+                          <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                          <span>تصدير للراسل (الظاهر)</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={triggerLabelsPrint}
+                    className="px-2.5 py-1.5 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                    title="طباعة بوليصات الفواتير المحددة للتوصيل"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>طباعة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkUpdateModalOpen(true)}
+                    className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                    title="تحديث جماعي لحالة أو مناديب الشحنات عن طريق لصق الأكواد"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>تحديث جماعي</span>
+                  </button>
+                </>
+              )}
             </div>
-
-            {/* Clear Filters Button */}
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className={`px-3 py-1.5 text-xs font-bold border rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
-                isFilterActive
-                  ? "border-rose-400 text-rose-700 bg-rose-100 hover:bg-rose-200 animate-flash-rose dark:bg-rose-950/55 dark:text-rose-250 dark:border-rose-800"
-                  : "border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 dark:border-rose-950/30 dark:bg-rose-950/20 dark:text-rose-400"
-              }`}
-              title="مسح كافة شروط البحث والتصفية المطبقة"
-            >
-              مسح الفلاتر ({activeFiltersCount})
-            </button>
-          </div>
+          )}
 
           {/* Active Custom Filtering Badges */}
           {(selectedSenderFilters.length > 0 || selectedRepFilters.length > 0 || selectedStatusFilters.length > 0 || Object.keys(colFilters).length > 0 || sortConfig !== null || bgColorFilter !== null || textColorFilter !== null || activeStatTab !== "all") && (
