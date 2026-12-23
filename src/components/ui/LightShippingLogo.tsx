@@ -13,7 +13,7 @@ export const LightShippingLogo: React.FC<LightShippingLogoProps> = ({
     <div
       className={`inline-flex items-center gap-3 select-none shrink-0 ${className}`}
       dir="rtl"
-      aria-label="لايت شبينج - الباحث الفوري للشحنات"
+      aria-label="لايت شبينج"
     >
       <div
         className={`relative flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-sm shadow-emerald-600/25 ring-1 ring-emerald-400/40 shrink-0 ${
@@ -61,9 +61,6 @@ export const LightShippingLogo: React.FC<LightShippingLogoProps> = ({
           }`}
         >
           لايت <span className="text-emerald-600 dark:text-emerald-400">شبينج</span>
-        </span>
-        <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 tracking-normal">
-          الباحث الفوري للشحنات
         </span>
       </div>
     </div>

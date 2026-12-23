@@ -5059,14 +5059,6 @@ export default function App() {
           </div>
 
           <button
-            onClick={() => setIsStatCardsModalOpen(true)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-            title="خيارات ترتيب وعرض كروت الإحصائيات"
-          >
-            <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-          </button>
-
-          <button
             onClick={toggleStatsExpanded}
             className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
             title={isStatsExpanded ? "طي إحصائيات الحالات والماليات" : "عرض إحصائيات الحالات والماليات"}
@@ -5091,45 +5083,6 @@ export default function App() {
               <Undo2 className="w-4 h-4" />
             </button>
           )}
-
-          <button
-            onClick={() => setIsHistoryModalOpen(true)}
-            className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-            title="عرض سجل التغييرات"
-          >
-            <History className="w-4 h-4" />
-            {history.length > 0 && (
-              <span className="absolute -top-1 -left-1 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center font-mono">
-                {history.length > 99 ? "99+" : history.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setIsColumnsModalOpen(true)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-            title="تنسيق وتنسيق الأعمدة"
-          >
-            <Columns className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => setIsChartsModalOpen(true)}
-            disabled={invoices.length === 0}
-            className="p-2 rounded-lg border border-blue-200/50 dark:border-blue-900/30 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 disabled:opacity-50 disabled:pointer-events-none transition-all"
-            title="لوحة التحليلات"
-          >
-            <BarChart3 className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => setIsQrModalOpen(true)}
-            disabled={invoices.length === 0}
-            className="p-2 rounded-lg border border-emerald-200/50 dark:border-emerald-900/30 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50 disabled:pointer-events-none transition-all"
-            title="مسح بالموبايل QR"
-          >
-            <QrCode className="w-4 h-4" />
-          </button>
 
           <button
             onClick={handleLogout}
@@ -5987,15 +5940,76 @@ export default function App() {
             
             /* Powerful Data Grid Table */
             <div className="flex-1 flex flex-col overflow-hidden relative">
-              {/* Pagination (Moved to Top) */}
-              {filteredInvoices.length > 0 && (
-                <div className="px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/40 dark:bg-slate-900/40 z-20 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                    عرض الفواتير {Math.min(filteredInvoices.length, (currentPage - 1) * rowsPerPage + 1).toLocaleString()} - {Math.min(filteredInvoices.length, currentPage * rowsPerPage).toLocaleString()} من أصل {filteredInvoices.length.toLocaleString()} مطابق
-                  </div>
+              {/* Pagination + Table Action Tools Header (Moved to Top) */}
+              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/40 dark:bg-slate-900/40 z-20 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
+                  {filteredInvoices.length > 0
+                    ? `عرض الفواتير ${Math.min(filteredInvoices.length, (currentPage - 1) * rowsPerPage + 1).toLocaleString()} - ${Math.min(filteredInvoices.length, currentPage * rowsPerPage).toLocaleString()} من أصل ${filteredInvoices.length.toLocaleString()} مطابق`
+                    : "لا توجد فواتير مطابقة للبحث"}
+                </div>
 
-                  {/* Numeric Pagination (always includes first & last page numbers) */}
-                  {totalPages > 1 && (() => {
+                {/* Moved Table Tools: Card Order, History, Columns, Analytics, QR */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setIsStatCardsModalOpen(true)}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    title="خيارات ترتيب وعرض كروت الإحصائيات"
+                    aria-label="خيارات ترتيب وعرض كروت الإحصائيات"
+                  >
+                    <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsHistoryModalOpen(true)}
+                    className="relative p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    title="عرض سجل التغييرات"
+                    aria-label="عرض سجل التغييرات"
+                  >
+                    <History className="w-4 h-4" />
+                    {history.length > 0 && (
+                      <span className="absolute -top-1 -left-1 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center font-mono">
+                        {history.length > 99 ? "99+" : history.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsColumnsModalOpen(true)}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    title="تنسيق الأعمدة"
+                    aria-label="تنسيق الأعمدة"
+                  >
+                    <Columns className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsChartsModalOpen(true)}
+                    disabled={invoices.length === 0}
+                    className="p-1.5 rounded-lg border border-blue-200/60 dark:border-blue-900/40 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 hover:bg-blue-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
+                    title="لوحة التحليلات"
+                    aria-label="لوحة التحليلات"
+                  >
+                    <BarChart3 className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsQrModalOpen(true)}
+                    disabled={invoices.length === 0}
+                    className="p-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-900/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50 disabled:pointer-events-none transition-all cursor-pointer"
+                    title="مسح بالموبايل QR"
+                    aria-label="مسح بالموبايل QR"
+                  >
+                    <QrCode className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Numeric Pagination (always includes first & last page numbers) */}
+                {filteredInvoices.length > 0 && totalPages > 1 && (() => {
                     const windowSize = 5;
                     let startPage = 1;
                     let endPage = totalPages;
@@ -6085,9 +6099,8 @@ export default function App() {
                         </button>
                       </div>
                     );
-                  })()}
-                </div>
-              )}
+                })()}
+              </div>
               {/* Top auxiliary scrollbar */}
               <div 
                 ref={topScrollRef} 
