@@ -5071,19 +5071,16 @@ export default function App() {
 
         {/* Global Action Tools */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Authenticated User Badge (hidden on accounts page for a cleaner header) */}
-          {activePage === "shipments" && (
-            <div
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
-              title={authUser ? `${authUser.username} (${authUser.role})` : ""}
-            >
-              <User className="w-3.5 h-3.5 text-blue-500" />
-              <span className="text-slate-500 dark:text-slate-400">الموظف:</span>
-              <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate max-w-[120px]">
-                {employeeName}
-              </span>
-            </div>
-          )}
+          {/* Authenticated Account Owner Name (shown across all pages, name only) */}
+          <div
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+            title={authUser ? `${authUser.username} (${authUser.role})` : ""}
+          >
+            <User className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate max-w-[140px]">
+              {employeeName}
+            </span>
+          </div>
 
           <button
             onClick={toggleDarkMode}
@@ -6146,13 +6143,11 @@ export default function App() {
                 <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
               </div>
 
-              {/* Scrollable table container with hidden native scrollbar */}
+              {/* Scrollable table container with visible internal vertical & horizontal scrollbars */}
               <div 
                 ref={tableContainerRef}
-                className="flex-1 overflow-auto relative no-scrollbar"
+                className="flex-1 overflow-auto relative max-h-[calc(100vh-220px)] min-h-[280px] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-thumb]:bg-slate-400/75 dark:[&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb:hover]:bg-slate-500 dark:[&::-webkit-scrollbar-thumb:hover]:bg-slate-500 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100 dark:[&::-webkit-scrollbar-track]:bg-slate-900/60"
                 style={{
-                  marginBottom: "-20px",
-                  paddingBottom: "20px",
                   "--col-quick-rep-width": `${quickRepColWidth}px`,
                   ...colConfigs.reduce((acc, col) => {
                     acc[`--col-${col.key}-width`] = `${col.width || 120}px`;
