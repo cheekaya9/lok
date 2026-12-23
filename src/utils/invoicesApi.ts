@@ -6,60 +6,222 @@ export const ALL_DAILIES_VALUE = "__ALL__";
 export const PAGE_SIZE = 1000;
 export const UPSERT_BATCH_SIZE = 250;
 
-/**
- * Fetches all distinct values of "اليومية" from public.invoices in 1000-row pages.
- */
-export async function fetchDistinctDailies(): Promise<string[]> {
-  const dailiesSet = new Set<string>();
-  let from = 0;
+export type DailyArchiveMode = "active" | "archived";
 
-  while (true) {
-    const { data, error } = await supabase
-      .from("invoices")
-      .select('id, "اليومية"')
-      .order("id", { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
+export interface DailySummaryItem {
+  daily: string;
+  count: number;
+}
 
-    if (error) {
-      throw new Error("تعذر جلب قائمة اليوميات: " + error.message);
-    }
+export interface DailySummaries {
+  active: DailySummaryItem[];
+  archived: DailySummaryItem[];
+}
 
-    if (!data || data.length === 0) break;
+function normalizeDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
 
-    data.forEach((row: Record<string, any>) => {
-      const val = String(row["اليومية"] ?? "").trim();
-      if (val) dailiesSet.add(val);
-    });
-
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-
-  return Array.from(dailiesSet).sort((a, b) => b.localeCompare(a, "ar"));
+interface ParsedDailyDate {
+  hasDate: boolean;
+  year: number | null;
+  month: number;
+  day: number;
 }
 
 /**
- * Fetches invoices from public.invoices in 1000-row pages ordered by id so no results are truncated.
- * Pass ALL_DAILIES_VALUE to load all rows, or a specific daily name to filter by "اليومية".
+ * Extracts a date (DD-MM, DD-MM-YYYY, or YYYY-MM-DD) from a daily name.
+ * Supports both Western (0-9) and Eastern Arabic/Persian digits.
  */
-export async function fetchInvoicesByDaily(dailyFilter: string): Promise<InvoiceRow[]> {
-  const results: InvoiceRow[] = [];
+function parseDailyDate(name: string): ParsedDailyDate {
+  const s = normalizeDigits(name);
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  const ymd = s.match(/(?:^|[^\d])(\d{4})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{1,2})(?:[^\d]|$)/);
+  if (ymd) {
+    const year = Number(ymd[1]);
+    const month = Number(ymd[2]);
+    const day = Number(ymd[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { hasDate: true, year, month, day };
+    }
+  }
+
+  // DD-MM-YYYY or DD/MM/YYYY
+  const dmy = s.match(/(?:^|[^\d])(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{4})(?:[^\d]|$)/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { hasDate: true, year, month, day };
+    }
+  }
+
+  // DD-MM or DD/MM
+  const dm = s.match(/(?:^|[^\d])(\d{1,2})\s*[-/]\s*(\d{1,2})(?:[^\d]|$)/);
+  if (dm) {
+    const day = Number(dm[1]);
+    const month = Number(dm[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { hasDate: true, year: null, month, day };
+    }
+  }
+
+  return { hasDate: false, year: null, month: 0, day: 0 };
+}
+
+/**
+ * Sorts dailies by extracted date (day-month) from newest to oldest;
+ * dailies without a date come after dated ones.
+ */
+export function sortDailySummaryItems(items: DailySummaryItem[]): DailySummaryItem[] {
+  return [...items].sort((a, b) => {
+    const da = parseDailyDate(a.daily);
+    const db = parseDailyDate(b.daily);
+
+    if (da.hasDate && !db.hasDate) return -1;
+    if (!da.hasDate && db.hasDate) return 1;
+
+    if (da.hasDate && db.hasDate) {
+      if (da.year !== null && db.year !== null && da.year !== db.year) {
+        return db.year - da.year;
+      }
+      if (da.month !== db.month) return db.month - da.month;
+      if (da.day !== db.day) return db.day - da.day;
+    }
+
+    return b.daily.localeCompare(a.daily, "ar");
+  });
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: string; message?: string; code?: string };
+  return (
+    e.name === "AbortError" ||
+    e.code === "ABORT_ERR" ||
+    (typeof e.message === "string" && e.message.toLowerCase().includes("abort"))
+  );
+}
+
+/**
+ * Fetches (id, "اليومية", "ارشيف") in 1000-row pages ordered by id and computes
+ * separate active/archived daily lists and counts.
+ * Note: ارشيف === null (or false/undefined) is treated as active. Never uses get_daily_summary or "مؤرشف".
+ */
+export async function fetchDailySummaries(
+  signal?: AbortSignal
+): Promise<DailySummaries> {
+  const activeCounts = new Map<string, number>();
+  const archivedCounts = new Map<string, number>();
   let from = 0;
 
   while (true) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Aborted");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
     let query = supabase
       .from("invoices")
-      .select("*")
+      .select('id, "اليومية", "ارشيف"')
       .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
-    if (dailyFilter && dailyFilter !== ALL_DAILIES_VALUE) {
-      query = query.eq("اليومية", dailyFilter);
+    if (signal) {
+      query = query.abortSignal(signal);
     }
 
     const { data, error } = await query;
 
     if (error) {
+      if (signal?.aborted || isAbortError(error)) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      throw new Error("تعذر جلب قائمة اليوميات: " + error.message);
+    }
+
+    if (!data || data.length === 0) break;
+
+    for (const row of data as Record<string, any>[]) {
+      const daily = String(row["اليومية"] ?? "").trim();
+      if (!daily) continue;
+      if (row["ارشيف"] === true) {
+        archivedCounts.set(daily, (archivedCounts.get(daily) ?? 0) + 1);
+      } else {
+        activeCounts.set(daily, (activeCounts.get(daily) ?? 0) + 1);
+      }
+    }
+
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  const active = sortDailySummaryItems(
+    Array.from(activeCounts.entries()).map(([daily, count]) => ({ daily, count }))
+  );
+  const archived = sortDailySummaryItems(
+    Array.from(archivedCounts.entries()).map(([daily, count]) => ({ daily, count }))
+  );
+
+  return { active, archived };
+}
+
+/**
+ * Fetches invoices for the selected dailies filtered by archive mode ("active" | "archived")
+ * in 1000-row pages ordered by id.
+ * - archived: .eq("ارشيف", true)
+ * - active:   .not("ارشيف", "is", true)  (treats false and null as active)
+ */
+export async function fetchInvoicesByDailies(
+  dailies: string[],
+  mode: DailyArchiveMode,
+  signal?: AbortSignal
+): Promise<InvoiceRow[]> {
+  const uniqueDailies = Array.from(new Set(dailies.map((d) => d.trim()).filter(Boolean)));
+  if (uniqueDailies.length === 0) return [];
+
+  const results: InvoiceRow[] = [];
+  let from = 0;
+
+  while (true) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Aborted");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
+    let query = supabase
+      .from("invoices")
+      .select("*")
+      .in("اليومية", uniqueDailies)
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (mode === "archived") {
+      query = query.eq("ارشيف", true);
+    } else {
+      query = query.not("ارشيف", "is", true);
+    }
+
+    if (signal) {
+      query = query.abortSignal(signal);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      if (signal?.aborted || isAbortError(error)) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
       throw new Error("تعذر تحميل الشحنات من قاعدة البيانات: " + error.message);
     }
 
@@ -75,6 +237,8 @@ export async function fetchInvoicesByDaily(dailyFilter: string): Promise<Invoice
 
   return results;
 }
+
+export { isAbortError };
 
 /**
  * Fetches existing records matching the specified dailies (paginated by 1000) for safe Excel merge/upsert.

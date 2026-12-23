@@ -177,9 +177,11 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
               if (key === "ارشيف") {
                 mergedDb[key] =
-                  typeof incomingDb[key] === "boolean"
-                    ? incomingDb[key] || Boolean(existingVal)
-                    : Boolean(existingVal);
+                  existingVal === true
+                    ? true
+                    : typeof incomingDb[key] === "boolean"
+                    ? incomingDb[key]
+                    : false;
               } else if (NUMERIC_DB_COLUMNS.has(key)) {
                 mergedDb[key] =
                   incomingVal !== null && incomingVal !== undefined

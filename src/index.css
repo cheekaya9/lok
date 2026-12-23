@@ -146,6 +146,25 @@
   animation: none;
 }
 
+@keyframes daily-prompt-pulse {
+  0%, 100% {
+    border-color: rgb(59 130 246 / 0.55);
+    box-shadow: 0 0 0 0 rgb(59 130 246 / 0.18);
+  }
+  50% {
+    border-color: rgb(59 130 246 / 0.95);
+    box-shadow: 0 0 0 4px rgb(59 130 246 / 0.08);
+  }
+}
+
+.animate-daily-prompt {
+  animation: daily-prompt-pulse 2.4s infinite ease-in-out;
+}
+
+.animate-daily-prompt:hover {
+  animation: none;
+}
+
 /* Hide scrollbar for Chrome, Safari and Opera */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

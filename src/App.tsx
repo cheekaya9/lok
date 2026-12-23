@@ -91,6 +91,7 @@ import {
 } from "./components/dialogs/BulkConfirmModal";
 import { StatusDropdown } from "./components/ui/StatusDropdown";
 import { LightShippingLogo } from "./components/ui/LightShippingLogo";
+import { DailyFilterBar } from "./components/filters/DailyFilterBar";
 import {
   EditConfirmModal,
   EditConfirmChangeItem,
@@ -103,13 +104,16 @@ import {
   supabase,
 } from "./utils/supabaseClient";
 import {
-  ALL_DAILIES_VALUE,
+  DailyArchiveMode,
+  DailySummaries,
   deleteInvoiceById,
-  fetchDistinctDailies,
-  fetchInvoicesByDaily,
+  fetchDailySummaries,
+  fetchInvoicesByDailies,
   fetchRawInvoiceById,
   insertInvoiceRow,
   insertRawInvoiceRow,
+  isAbortError,
+  sortDailySummaryItems,
   updateInvoiceFields,
 } from "./utils/invoicesApi";
 import { generateShipmentCode } from "./utils/invoiceMapper";
@@ -333,11 +337,73 @@ export default function App() {
   const [authError, setAuthError] = useState<string>("");
   const isAuthenticated = authUser !== null;
 
-  // Daily filter & Supabase live loading states
-  const [availableDailies, setAvailableDailies] = useState<string[]>([]);
-  const [selectedDaily, setSelectedDaily] = useState<string>(ALL_DAILIES_VALUE);
+  // Daily filter & Supabase live loading states (persisted in localStorage)
+  const DAILY_MODE_STORAGE_KEY = "lok_daily_mode";
+  const SELECTED_DAILIES_STORAGE_KEY = "lok_selected_dailies";
+
+  const [dailySummaries, setDailySummaries] = useState<DailySummaries>({
+    active: [],
+    archived: [],
+  });
+  const [dailyMode, setDailyMode] = useState<DailyArchiveMode>(() => {
+    try {
+      const saved = localStorage.getItem(DAILY_MODE_STORAGE_KEY);
+      return saved === "archived" ? "archived" : "active";
+    } catch {
+      return "active";
+    }
+  });
+  const [selectedDailies, setSelectedDailies] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(SELECTED_DAILIES_STORAGE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isSummariesLoading, setIsSummariesLoading] = useState<boolean>(false);
   const [isDataLoading, setIsDataLoading] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string>("");
+
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef<number>(0);
+
+  const availableDailies = useMemo(() => {
+    const names = new Set<string>();
+    dailySummaries.active.forEach((item) => names.add(item.daily));
+    dailySummaries.archived.forEach((item) => names.add(item.daily));
+    return sortDailySummaryItems(
+      Array.from(names).map((daily) => ({ daily, count: 0 }))
+    ).map((item) => item.daily);
+  }, [dailySummaries]);
+
+  const persistDailySelection = useCallback(
+    (mode: DailyArchiveMode, dailies: string[]) => {
+      try {
+        localStorage.setItem(DAILY_MODE_STORAGE_KEY, mode);
+        localStorage.setItem(SELECTED_DAILIES_STORAGE_KEY, JSON.stringify(dailies));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    persistDailySelection(dailyMode, selectedDailies);
+  }, [dailyMode, selectedDailies, persistDailySelection]);
+
+  const cancelActiveLoad = useCallback(() => {
+    if (loadAbortRef.current) {
+      loadAbortRef.current.abort();
+      loadAbortRef.current = null;
+    }
+    loadSeqRef.current += 1;
+  }, []);
 
   // Pending safe upsert payload (shared by Excel import & pasted data)
   const [pendingUpsert, setPendingUpsert] = useState<{
@@ -357,6 +423,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    cancelActiveLoad();
     try {
       await supabase.auth.signOut();
     } catch {
@@ -366,10 +433,11 @@ export default function App() {
     setEmployeeName("");
     supervisorNameRef.current = "";
     setInvoices([]);
-    setAvailableDailies([]);
-    setSelectedDaily(ALL_DAILIES_VALUE);
+    setDailySummaries({ active: [], archived: [] });
     setFileName("");
     setDataError("");
+    setIsDataLoading(false);
+    setIsSummariesLoading(false);
     setSelectedRowIds(new Set());
     setModifiedCells({});
   };
@@ -1109,80 +1177,177 @@ export default function App() {
     };
   }, []);
 
-  // Helper to load invoices from Supabase (paginated by 1000 ordered by id)
-  const loadInvoicesFromSupabase = useCallback(
-    async (dailyToLoad: string, refreshDailies = false) => {
-      setIsDataLoading(true);
-      setDataError("");
+  // Helper to load daily summaries and/or selected dailies from Supabase with cancellation
+  const loadDailiesData = useCallback(
+    async (opts: {
+      mode: DailyArchiveMode;
+      dailies: string[];
+      refreshSummaries: boolean;
+    }) => {
+      cancelActiveLoad();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const seq = loadSeqRef.current;
+
+      const requestedDailies = Array.from(
+        new Set(opts.dailies.map((d) => d.trim()).filter(Boolean))
+      );
+
+      if (opts.refreshSummaries) setIsSummariesLoading(true);
+      if (requestedDailies.length > 0) {
+        setIsDataLoading(true);
+        setDataError("");
+      }
+
       try {
-        let effectiveDaily = dailyToLoad;
-        if (refreshDailies) {
-          const dailies = await fetchDistinctDailies();
-          setAvailableDailies(dailies);
-          if (
-            effectiveDaily !== ALL_DAILIES_VALUE &&
-            !dailies.includes(effectiveDaily)
-          ) {
-            effectiveDaily = dailies.length > 0 ? dailies[0] : ALL_DAILIES_VALUE;
-            setSelectedDaily(effectiveDaily);
+        let effectiveDailies = requestedDailies;
+
+        if (opts.refreshSummaries) {
+          const summaries = await fetchDailySummaries(controller.signal);
+          if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+          setDailySummaries(summaries);
+
+          const validSet = new Set(
+            (opts.mode === "archived" ? summaries.archived : summaries.active).map(
+              (item) => item.daily
+            )
+          );
+          effectiveDailies = requestedDailies.filter((d) => validSet.has(d));
+          if (effectiveDailies.length !== requestedDailies.length) {
+            setSelectedDailies(effectiveDailies);
+            persistDailySelection(opts.mode, effectiveDailies);
           }
         }
 
-        const rows = await fetchInvoicesByDaily(effectiveDaily);
+        if (effectiveDailies.length === 0) {
+          if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+          setInvoices([]);
+          setSelectedRowIds(new Set());
+          setModifiedCells({});
+          setCurrentPage(1);
+          setFileName("");
+          setDataError("");
+          return;
+        }
+
+        setIsDataLoading(true);
+        const rows = await fetchInvoicesByDailies(
+          effectiveDailies,
+          opts.mode,
+          controller.signal
+        );
+        if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+
         setInvoices(rows);
         setSelectedRowIds(new Set());
         setModifiedCells({});
         setCurrentPage(1);
+        const modeSuffix = opts.mode === "archived" ? " (مؤرشفة)" : "";
         setFileName(
-          effectiveDaily === ALL_DAILIES_VALUE
-            ? `قاعدة البيانات (الكل - ${rows.length.toLocaleString("en-US")})`
-            : `يومية: ${effectiveDaily}`
+          effectiveDailies.length === 1
+            ? `يومية: ${effectiveDailies[0]}${modeSuffix}`
+            : `${effectiveDailies.length} يوميات مختارة${modeSuffix}`
         );
       } catch (err: any) {
+        if (seq !== loadSeqRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
         setDataError(err?.message || "تعذر تحميل البيانات من قاعدة البيانات.");
       } finally {
-        setIsDataLoading(false);
+        if (seq === loadSeqRef.current) {
+          setIsDataLoading(false);
+          setIsSummariesLoading(false);
+          loadAbortRef.current = null;
+        }
       }
     },
-    []
+    [cancelActiveLoad, persistDailySelection]
   );
 
-  // Load distinct dailies & initial daily once authenticated
+  const handleDailyModeChange = useCallback(
+    (nextMode: DailyArchiveMode) => {
+      cancelActiveLoad();
+      setDailyMode(nextMode);
+      setSelectedDailies([]);
+      persistDailySelection(nextMode, []);
+      setInvoices([]);
+      setSelectedRowIds(new Set());
+      setModifiedCells({});
+      setFileName("");
+      setDataError("");
+      setCurrentPage(1);
+      setIsDataLoading(false);
+      setIsSummariesLoading(false);
+    },
+    [cancelActiveLoad, persistDailySelection]
+  );
+
+  const handleApplyDailies = useCallback(
+    (nextDailies: string[]) => {
+      const cleaned = Array.from(
+        new Set(nextDailies.map((d) => d.trim()).filter(Boolean))
+      );
+      setSelectedDailies(cleaned);
+      persistDailySelection(dailyMode, cleaned);
+      if (cleaned.length === 0) {
+        cancelActiveLoad();
+        setInvoices([]);
+        setSelectedRowIds(new Set());
+        setModifiedCells({});
+        setFileName("");
+        setDataError("");
+        setCurrentPage(1);
+        setIsDataLoading(false);
+        return;
+      }
+      loadDailiesData({
+        mode: dailyMode,
+        dailies: cleaned,
+        refreshSummaries: false,
+      });
+    },
+    [cancelActiveLoad, dailyMode, loadDailiesData, persistDailySelection]
+  );
+
+  const handleRefresh = useCallback(() => {
+    loadDailiesData({
+      mode: dailyMode,
+      dailies: selectedDailies,
+      refreshSummaries: true,
+    });
+  }, [dailyMode, loadDailiesData, selectedDailies]);
+
+  // Load daily summaries & saved selection once authenticated
   useEffect(() => {
     if (!authUser) return;
-    let cancelled = false;
-
-    async function bootstrapData() {
-      setIsDataLoading(true);
-      setDataError("");
-      try {
-        const dailies = await fetchDistinctDailies();
-        if (cancelled) return;
-        setAvailableDailies(dailies);
-        const initialDaily = dailies.length > 0 ? dailies[0] : ALL_DAILIES_VALUE;
-        setSelectedDaily(initialDaily);
-        const rows = await fetchInvoicesByDaily(initialDaily);
-        if (cancelled) return;
-        setInvoices(rows);
-        setFileName(
-          initialDaily === ALL_DAILIES_VALUE
-            ? `قاعدة البيانات (الكل - ${rows.length.toLocaleString("en-US")})`
-            : `يومية: ${initialDaily}`
-        );
-      } catch (err: any) {
-        if (!cancelled) {
-          setDataError(err?.message || "تعذر الاتصال بقاعدة البيانات.");
+    let savedMode: DailyArchiveMode = "active";
+    let savedDailies: string[] = [];
+    try {
+      const rawMode = localStorage.getItem(DAILY_MODE_STORAGE_KEY);
+      if (rawMode === "archived") savedMode = "archived";
+      const rawDailies = localStorage.getItem(SELECTED_DAILIES_STORAGE_KEY);
+      if (rawDailies) {
+        const parsed = JSON.parse(rawDailies);
+        if (Array.isArray(parsed)) {
+          savedDailies = parsed.filter(
+            (x): x is string => typeof x === "string" && x.trim().length > 0
+          );
         }
-      } finally {
-        if (!cancelled) setIsDataLoading(false);
       }
+    } catch {
+      // ignore storage errors
     }
 
-    bootstrapData();
+    loadDailiesData({
+      mode: savedMode,
+      dailies: savedDailies,
+      refreshSummaries: true,
+    });
+
     return () => {
-      cancelled = true;
+      cancelActiveLoad();
     };
-  }, [authUser]);
+  }, [authUser, loadDailiesData, cancelActiveLoad]);
 
   // Sync columns back to LocalStorage whenever they change
   useEffect(() => {
@@ -4864,8 +5029,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col transition-colors duration-200">
       
-      {/* Top Header Panel */}
-      <header className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
+      {/* Sticky Top Header + Daily Filter Bar */}
+      <div className="sticky top-0 z-40">
+        <header className="bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <LightShippingLogo />
           {fileName ? (
@@ -4974,7 +5140,20 @@ export default function App() {
             <LogOut className="w-4 h-4" />
           </button>
         </div>
-      </header>
+        </header>
+
+        {/* QQQ-style Sticky Daily Filter Bar (single row inside rounded card) */}
+        <div className="px-4 py-1.5 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-sm border-b border-slate-200/60 dark:border-slate-800/60">
+          <DailyFilterBar
+            mode={dailyMode}
+            summaries={dailySummaries}
+            selectedDailies={selectedDailies}
+            isLoadingSummaries={isSummariesLoading}
+            onModeChange={handleDailyModeChange}
+            onApplyDailies={handleApplyDailies}
+          />
+        </div>
+      </div>
 
       {/* Main Stats KPIs Panel (Core 8 cards always pinned; delivery & financial frame collapsible) */}
       {(() => {
@@ -5175,8 +5354,8 @@ export default function App() {
               {invoices.length > 0 && (
                 <>
                   <button
-                    onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
-                    disabled={isDataLoading}
+                    onClick={handleRefresh}
+                    disabled={isDataLoading || isSummariesLoading}
                     className="w-full py-2 px-3 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer"
                     title="تحديث البيانات من قاعدة البيانات"
                   >
@@ -5479,8 +5658,8 @@ export default function App() {
                   <>
                     <button
                       type="button"
-                      onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
-                      disabled={isDataLoading}
+                      onClick={handleRefresh}
+                      disabled={isDataLoading || isSummariesLoading}
                       className="px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
                       title="تحديث البيانات من قاعدة البيانات"
                     >
@@ -5556,43 +5735,21 @@ export default function App() {
               </>
             )}
 
-            {/* Daily Filter Dropdown ("اليومية") + Refresh */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <label
-                htmlFor="daily-filter-select"
-                className="text-xs font-extrabold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-              >
-                اليومية:
-              </label>
-              <select
-                id="daily-filter-select"
-                value={selectedDaily}
-                disabled={isDataLoading}
-                onChange={(e) => {
-                  const nextDaily = e.target.value;
-                  setSelectedDaily(nextDaily);
-                  loadInvoicesFromSupabase(nextDaily, false);
-                }}
-                className="px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 cursor-pointer max-w-[190px]"
-              >
-                <option value={ALL_DAILIES_VALUE}>الكل</option>
-                {availableDailies.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
-                disabled={isDataLoading}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
-                title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
-                aria-label="تحديث"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin text-blue-600" : ""}`} />
-              </button>
-            </div>
+            {/* Refresh button (re-fetches daily list + selected dailies shipments) */}
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={isDataLoading || isSummariesLoading}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
+              aria-label="تحديث"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  isDataLoading || isSummariesLoading ? "animate-spin text-blue-600" : ""
+                }`}
+              />
+            </button>
 
             {/* Instant Search Input */}
             <div className="relative flex-1 min-w-[200px]">
@@ -5750,9 +5907,9 @@ export default function App() {
                 جاري تحميل الشحنات من قاعدة البيانات...
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {selectedDaily === ALL_DAILIES_VALUE
-                  ? "يتم جلب جميع السجلات على دفعات من 1000 صف"
-                  : `يومية: ${selectedDaily}`}
+                {selectedDailies.length === 1
+                  ? `يومية: ${selectedDailies[0]} (${dailyMode === "archived" ? "مؤرشفة" : "نشطة"})`
+                  : `${selectedDailies.length} يوميات مختارة (${dailyMode === "archived" ? "مؤرشفة" : "نشطة"})`}
               </p>
             </div>
           ) : dataError ? (
@@ -5770,7 +5927,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                onClick={handleRefresh}
                 className="px-5 py-2.5 text-xs font-extrabold bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -5793,12 +5950,18 @@ export default function App() {
                 </div>
                 <div className="space-y-2">
                   <h3 className="text-xl font-extrabold text-slate-800 dark:text-white">
-                    {selectedDaily === ALL_DAILIES_VALUE
-                      ? "لا توجد شحنات في قاعدة البيانات"
-                      : `لا توجد شحنات في يومية "${selectedDaily}"`}
+                    {selectedDailies.length === 0
+                      ? dailyMode === "archived"
+                        ? "اختر اليومية المؤرشفة من الشريط بالأعلى"
+                        : "اختر اليومية من الشريط بالأعلى لعرض الشحنات"
+                      : selectedDailies.length === 1
+                      ? `لا توجد شحنات ${dailyMode === "archived" ? "مؤرشفة" : "نشطة"} في يومية "${selectedDailies[0]}"`
+                      : `لا توجد شحنات ${dailyMode === "archived" ? "مؤرشفة" : "نشطة"} في اليوميات المختارة`}
                   </h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
-                    يمكنك رفع ملف إكسل جديد مباشرة إلى قاعدة البيانات أو سحب الملف وإفلاته هنا، أو تحديث البيانات.
+                    {selectedDailies.length === 0
+                      ? "اضغط على زر «اختر اليومية» وحدد يومية أو أكثر ثم اضغط «تطبيق» للتحميل، أو ارفع ملف إكسل جديد."
+                      : "يمكنك رفع ملف إكسل جديد مباشرة إلى قاعدة البيانات أو سحب الملف وإفلاته هنا، أو تحديث البيانات."}
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -5811,10 +5974,10 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => loadInvoicesFromSupabase(selectedDaily, true)}
+                    onClick={handleRefresh}
                     className="px-5 py-3 text-sm font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-all flex items-center gap-2 cursor-pointer"
                   >
-                    <RefreshCw className="w-4 h-4" />
+                    <RefreshCw className={`w-4 h-4 ${isSummariesLoading ? "animate-spin" : ""}`} />
                     <span>تحديث</span>
                   </button>
                 </div>
@@ -7348,10 +7511,18 @@ export default function App() {
         currentUsername={employeeName}
         onClose={() => setPendingUpsert(null)}
         onSuccess={async (targetDailies, count) => {
-          const nextDaily = targetDailies[0] || selectedDaily;
-          setSelectedDaily(nextDaily);
-          await loadInvoicesFromSupabase(nextDaily, true);
-          showToast(`تم رفع ${count.toLocaleString("en-US")} شحنة وإعادة تحميل اليومية`);
+          const uploadedDailies = Array.from(
+            new Set(targetDailies.map((d) => d.trim()).filter(Boolean))
+          );
+          setDailyMode("active");
+          setSelectedDailies(uploadedDailies);
+          persistDailySelection("active", uploadedDailies);
+          await loadDailiesData({
+            mode: "active",
+            dailies: uploadedDailies,
+            refreshSummaries: true,
+          });
+          showToast(`تم رفع ${count.toLocaleString("en-US")} شحنة وإعادة تحميل اليوميات النشطة`);
         }}
       />
 
