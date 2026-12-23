@@ -10,6 +10,7 @@ interface DailyFilterBarProps {
   isLoadingSummaries?: boolean;
   onModeChange: (nextMode: DailyArchiveMode) => void;
   onApplyDailies: (nextDailies: string[]) => void;
+  actions?: React.ReactNode;
 }
 
 export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
@@ -19,6 +20,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
   isLoadingSummaries = false,
   onModeChange,
   onApplyDailies,
+  actions,
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
@@ -90,7 +92,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
   return (
     <>
       <div
-        className="w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-1.5 flex items-center gap-2"
+        className="w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
         dir="rtl"
       >
         {/* Attached segmented buttons: نشطة (ن) | مؤرشفة (م) */}
@@ -136,7 +138,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
         <button
           type="button"
           onClick={openModal}
-          className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+          className={`flex-1 min-w-[140px] px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
             hasNoSelection
               ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-400/70 dark:border-blue-500/60 text-blue-700 dark:text-blue-300 animate-daily-prompt"
               : mode === "archived"
@@ -159,6 +161,13 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
           </span>
           <ChevronDown className="w-4 h-4 shrink-0 opacity-75" />
         </button>
+
+        {actions && (
+          <>
+            <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
+            <div className="flex items-center gap-1.5 shrink-0">{actions}</div>
+          </>
+        )}
       </div>
 
       {/* Centered Multi-Select Daily Picker Modal */}
