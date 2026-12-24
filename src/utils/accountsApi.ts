@@ -1,10 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
-import {
-  SUPABASE_PUBLISHABLE_KEY,
-  SUPABASE_URL,
-  isNumericIdentifier,
-  supabase,
-} from "./supabaseClient";
+import { supabase } from "./supabaseClient";
 
 export interface UserAccountRow {
   id: number | string;
@@ -36,36 +30,15 @@ function extractLastSeen(row: Record<string, any>): string | null {
   return null;
 }
 
-let lastSeenColumnSupported: boolean | null = null;
-
 /**
- * Records the active user's last_seen timestamp in public.users if the column exists.
- * Fails silently and stops retrying if the database schema lacks a last_seen column.
+ * Records the active user's presence through the shared touch_last_seen RPC
+ * (public.users is read-only for signed-in clients). Non-blocking.
  */
-export async function touchUserLastSeen(userId: number | string): Promise<void> {
-  if (lastSeenColumnSupported === false) return;
+export async function touchUserLastSeen(_userId: number | string): Promise<void> {
   try {
-    const { error } = await supabase
-      .from("users")
-      .update({ last_seen: new Date().toISOString() })
-      .eq("id", userId);
-
-    if (error) {
-      const code = String((error as any).code || "");
-      const msg = (error.message || "").toLowerCase();
-      if (
-        code === "42703" ||
-        code === "PGRST204" ||
-        msg.includes("last_seen") ||
-        msg.includes("column")
-      ) {
-        lastSeenColumnSupported = false;
-      }
-      return;
-    }
-    lastSeenColumnSupported = true;
+    await supabase.rpc("touch_last_seen");
   } catch {
-    // Non-blocking presence update
+    // Presence update must never interrupt the app
   }
 }
 
@@ -83,6 +56,7 @@ export interface UpdateAccountInput {
   phone: string;
   role: string;
   approved: boolean;
+  password?: string;
 }
 
 export const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -91,6 +65,8 @@ export const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "supervisor", label: "مشرف" },
   { value: "rep", label: "مندوب" },
   { value: "user", label: "مستخدم" },
+  { value: "follower", label: "متابع" },
+  { value: "sender", label: "الراسل" },
 ];
 
 export const PRIVILEGED_ROLES = new Set(["admin", "manager"]);
@@ -137,7 +113,7 @@ export async function fetchUserAccounts(
   while (true) {
     const { data, error } = await supabase
       .from("users")
-      .select("*")
+      .select("id, username, phone, role, approved, auth_id, last_seen")
       .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
@@ -170,167 +146,83 @@ export async function fetchUserAccounts(
   return results;
 }
 
-/**
- * Translates common Supabase auth / RLS errors into clear Arabic messages.
- */
-function formatAccountError(rawMessage: string, action: string): string {
-  const lower = (rawMessage || "").toLowerCase();
-  if (lower.includes("row-level security") || lower.includes("permission denied") || lower.includes("42501")) {
-    return `لا توجد صلاحية في قاعدة البيانات لـ${action}. تحقق من سياسات RLS لجدول users.`;
-  }
-  if (lower.includes("user already registered") || lower.includes("already been registered")) {
-    return "هذا الرقم أو البريد الإلكتروني مسجّل بالفعل في نظام الدخول.";
-  }
-  if (lower.includes("duplicate key")) {
-    return "توجد بيانات مكررة (اسم المستخدم أو رقم الموبايل مستخدم بالفعل).";
-  }
-  if (lower.includes("signup") && lower.includes("disabled")) {
-    return "إنشاء حسابات الدخول الجديدة معطّل في إعدادات Supabase Auth.";
-  }
-  if (lower.includes("password should be at least")) {
-    return "كلمة المرور قصيرة جداً (الحد الأدنى 6 أحرف).";
-  }
-  return `فشل ${action}: ${rawMessage}`;
-}
+export const MIN_PASSWORD_LENGTH = 8;
 
 /**
- * Creates a new user account in public.users (never stores plaintext password).
- * If a password is provided, registers the auth user on an ephemeral non-persistent
- * client so the current admin session is never overwritten.
+ * All account writes go through the admin-users Edge Function, which enforces
+ * permissions on the server and keeps Supabase Auth and public.users in sync.
  */
+async function callAdminUsers(
+  body: Record<string, unknown>
+): Promise<{ ok?: boolean; id?: string }> {
+  const { data, error } = await supabase.functions.invoke("admin-users", { body });
+
+  if (error) {
+    let message = "";
+    try {
+      const payload = await (error as any).context?.json();
+      message = String(payload?.error || "");
+    } catch {
+      // response had no JSON body
+    }
+    throw new Error(message || "تعذر الاتصال بخدمة إدارة الحسابات. حاول مرة أخرى.");
+  }
+
+  return data || {};
+}
+
+/** Creates the sign-in account and its public.users row. */
 export async function createUserAccount(
   input: CreateAccountInput
 ): Promise<UserAccountRow> {
   const username = input.username.trim();
-  const phone = input.phone.trim();
-  const role = input.role.trim().toLowerCase() || "supervisor";
+  const phone = input.phone.replace(/\s+/g, "");
+  const role = normalizeRole(input.role);
   const approved = Boolean(input.approved);
-  const password = input.password || "";
 
-  if (!username) {
-    throw new Error("يرجى إدخال اسم المستخدم.");
-  }
-
-  let createdAuthId: string | null = null;
-
-  if (password.length > 0) {
-    if (password.length < 6) {
-      throw new Error("كلمة المرور يجب ألا تقل عن 6 أحرف.");
-    }
-
-    const explicitEmail = (input.email || "").trim();
-    let authEmail = explicitEmail;
-    if (!authEmail) {
-      if (isNumericIdentifier(phone)) {
-        authEmail = `${phone.replace(/[\s\-+]/g, "")}@qqq.app`;
-      } else {
-        throw new Error(
-          "لإنشاء حساب دخول بكلمة مرور، أدخل رقم موبايل رقمياً أو بريداً إلكترونياً صالحاً."
-        );
-      }
-    }
-
-    // Ephemeral client with persistSession: false so admin stays logged in
-    const ephemeralClient = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
-
-    const { data: signUpData, error: signUpError } = await ephemeralClient.auth.signUp({
-      email: authEmail,
-      password,
-    });
-
-    if (signUpError) {
-      throw new Error(formatAccountError(signUpError.message, "إنشاء حساب الدخول"));
-    }
-
-    createdAuthId = signUpData.user?.id || null;
-  }
-
-  const insertPayload: Record<string, any> = {
+  const result = await callAdminUsers({
+    action: "create",
     username,
-    phone: phone || null,
+    phone,
     role,
     approved,
-  };
-  if (createdAuthId) {
-    insertPayload.auth_id = createdAuthId;
-  }
+    password: input.password || "",
+  });
 
-  const { data, error } = await supabase
-    .from("users")
-    .insert(insertPayload)
-    .select("id, username, phone, role, approved, auth_id")
-    .single();
-
-  if (error || !data) {
-    throw new Error(formatAccountError(error?.message || "لم يُرجع السجل", "إضافة الحساب"));
-  }
-
-  return {
-    id: data.id,
-    username: String(data.username ?? "").trim(),
-    phone: data.phone !== null && data.phone !== undefined ? String(data.phone).trim() : null,
-    role: String(data.role ?? "").trim().toLowerCase(),
-    approved: Boolean(data.approved),
-    auth_id: data.auth_id ? String(data.auth_id) : null,
-    last_seen: extractLastSeen(data),
-  };
+  const id = String(result.id || "");
+  return { id, username, phone, role, approved, auth_id: id || null, last_seen: null };
 }
 
-/**
- * Updates username, phone, role, and approved status of an existing user row.
- */
+/** Updates an account; a non-empty password also resets the sign-in password. */
 export async function updateUserAccount(
-  id: number | string,
+  account: UserAccountRow,
   input: UpdateAccountInput
 ): Promise<UserAccountRow> {
   const username = input.username.trim();
-  const phone = input.phone.trim();
-  const role = input.role.trim().toLowerCase();
+  const phone = input.phone.replace(/\s+/g, "");
+  const role = normalizeRole(input.role);
   const approved = Boolean(input.approved);
 
-  if (!username) {
-    throw new Error("يرجى إدخال اسم المستخدم.");
-  }
+  await callAdminUsers({
+    action: "update",
+    id: account.id,
+    username,
+    phone,
+    role,
+    approved,
+    password: input.password || "",
+  });
 
-  const { data, error } = await supabase
-    .from("users")
-    .update({
-      username,
-      phone: phone || null,
-      role,
-      approved,
-    })
-    .eq("id", id)
-    .select("id, username, phone, role, approved, auth_id")
-    .single();
-
-  if (error || !data) {
-    throw new Error(formatAccountError(error?.message || "لم يُرجع السجل", "تعديل الحساب"));
-  }
-
-  return {
-    id: data.id,
-    username: String(data.username ?? "").trim(),
-    phone: data.phone !== null && data.phone !== undefined ? String(data.phone).trim() : null,
-    role: String(data.role ?? "").trim().toLowerCase(),
-    approved: Boolean(data.approved),
-    auth_id: data.auth_id ? String(data.auth_id) : null,
-    last_seen: extractLastSeen(data),
-  };
+  return { ...account, username, phone, role, approved };
 }
 
-/**
- * Deletes a user row from public.users by id.
- */
+export async function setUserApproval(
+  id: number | string,
+  approved: boolean
+): Promise<void> {
+  await callAdminUsers({ action: "approve", id, approved });
+}
+
 export async function deleteUserAccount(id: number | string): Promise<void> {
-  const { error } = await supabase.from("users").delete().eq("id", id);
-  if (error) {
-    throw new Error(formatAccountError(error.message, "حذف الحساب"));
-  }
+  await callAdminUsers({ action: "delete", id });
 }

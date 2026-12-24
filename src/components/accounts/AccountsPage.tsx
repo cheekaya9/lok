@@ -30,6 +30,8 @@ import {
   isSupervisorRole,
   normalizeRole,
   updateUserAccount,
+  setUserApproval,
+  MIN_PASSWORD_LENGTH,
 } from "../../utils/accountsApi";
 import {
   formatEnglishDate,
@@ -115,7 +117,6 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [editingAccount, setEditingAccount] = useState<UserAccountRow | null>(null);
   const [formUsername, setFormUsername] = useState<string>("");
   const [formPhone, setFormPhone] = useState<string>("");
-  const [formEmail, setFormEmail] = useState<string>("");
   const [formPassword, setFormPassword] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [formRole, setFormRole] = useState<string>("supervisor");
@@ -135,35 +136,24 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const isSupervisor = isSupervisorRole(currentRole);
   const canCreateAccount = isManager || isSupervisor;
 
+  // Mirrors the rules enforced by the admin-users Edge Function
   const canManageAccount = useCallback(
     (account: UserAccountRow): boolean => {
-      const isSelf = String(account.id) === String(currentUser.id);
-      if (isManager) return true;
-      if (isSupervisor) {
-        return !isSelf && isRepRole(account.role);
-      }
-      return false;
+      if (String(account.id) === String(currentUser.id)) return false;
+      if (currentRole === "admin") return true;
+      if (currentRole === "manager") return normalizeRole(account.role) !== "admin";
+      return isSupervisor && isRepRole(account.role);
     },
-    [currentUser.id, isManager, isSupervisor]
+    [currentUser.id, currentRole, isSupervisor]
   );
 
   const canDeleteAccount = useCallback(
-    (account: UserAccountRow): boolean => {
-      const isSelf = String(account.id) === String(currentUser.id);
-      if (isSelf) return false;
-      return canManageAccount(account);
-    },
-    [canManageAccount, currentUser.id]
+    (account: UserAccountRow): boolean =>
+      normalizeRole(account.role) !== "admin" && canManageAccount(account),
+    [canManageAccount]
   );
 
-  const canToggleApproval = useCallback(
-    (account: UserAccountRow): boolean => {
-      const isSelf = String(account.id) === String(currentUser.id);
-      if (isSelf && account.approved) return false;
-      return canManageAccount(account);
-    },
-    [canManageAccount, currentUser.id]
-  );
+  const canToggleApproval = canManageAccount;
 
   const loadAccounts = useCallback(async () => {
     setIsLoading(true);
@@ -222,12 +212,16 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   }, [visibleAccounts, isManager]);
 
   const formRoleOptions = useMemo(() => {
-    if (isManager) return availableRoleOptions;
+    if (isManager) {
+      return availableRoleOptions.filter(
+        (opt) => currentRole === "admin" || opt.value !== "admin"
+      );
+    }
     if (isSupervisor) {
       return [{ value: "rep", label: getRoleLabel("rep") }];
     }
     return [];
-  }, [availableRoleOptions, isManager, isSupervisor]);
+  }, [availableRoleOptions, currentRole, isManager, isSupervisor]);
 
   const filteredAccounts = useMemo(() => {
     const q = normalizeArabic(searchQuery.trim());
@@ -251,7 +245,6 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setEditingAccount(null);
     setFormUsername("");
     setFormPhone("");
-    setFormEmail("");
     setFormPassword("");
     setShowPassword(false);
     setFormRole(isManager ? "supervisor" : "rep");
@@ -273,7 +266,6 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setEditingAccount(account);
     setFormUsername(account.username);
     setFormPhone(account.phone || "");
-    setFormEmail("");
     setFormPassword("");
     setShowPassword(false);
     setFormRole(isManager ? account.role || "supervisor" : "rep");
@@ -318,14 +310,27 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       return;
     }
 
+    if (!/^[0-9+]{6,20}$/.test(cleanPhone.replace(/\s+/g, ""))) {
+      setFormError("يرجى إدخال رقم موبايل صحيح.");
+      return;
+    }
+    if (
+      (!editingAccount || formPassword.length > 0) &&
+      formPassword.length < MIN_PASSWORD_LENGTH
+    ) {
+      setFormError(`كلمة المرور يجب ألا تقل عن ${MIN_PASSWORD_LENGTH} أحرف.`);
+      return;
+    }
+
     setIsSaving(true);
     try {
       if (editingAccount) {
-        const updated = await updateUserAccount(editingAccount.id, {
+        const updated = await updateUserAccount(editingAccount, {
           username: cleanUsername,
           phone: cleanPhone,
           role: effectiveRole,
           approved: formApproved,
+          password: formPassword || undefined,
         });
         setAccounts((prev) =>
           prev.map((item) => (String(item.id) === String(updated.id) ? updated : item))
@@ -335,12 +340,12 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         const created = await createUserAccount({
           username: cleanUsername,
           phone: cleanPhone,
-          email: formEmail.trim() || undefined,
           password: formPassword || undefined,
           role: effectiveRole,
           approved: formApproved,
         });
         setAccounts((prev) => [...prev, created]);
+        loadAccounts();
         onShowToast(`تمت إضافة حساب "${created.username}" بنجاح`);
       }
       setIsFormOpen(false);
@@ -365,12 +370,8 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
     setTogglingId(account.id);
     try {
-      const updated = await updateUserAccount(account.id, {
-        username: account.username,
-        phone: account.phone || "",
-        role: isManager ? account.role : "rep",
-        approved: !account.approved,
-      });
+      await setUserApproval(account.id, !account.approved);
+      const updated = { ...account, approved: !account.approved };
       setAccounts((prev) =>
         prev.map((item) => (String(item.id) === String(updated.id) ? updated : item))
       );
@@ -424,12 +425,6 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pendingDelete, isDeleting, isFormOpen, isSaving]);
-
-  const showOptionalEmailField =
-    !editingAccount &&
-    formPassword.length > 0 &&
-    formPhone.trim().length > 0 &&
-    !isNumericIdentifier(formPhone);
 
   return (
     <div className="flex-1 p-4 flex flex-col gap-3 max-w-[1440px] w-full mx-auto" dir="rtl">
@@ -642,7 +637,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           </div>
         ) : (
           (() => {
-            const roleOrder = ["admin", "manager", "supervisor", "rep", "user"];
+            const roleOrder = ["admin", "manager", "supervisor", "rep", "user", "follower", "sender"];
             const groups = new Map<string, UserAccountRow[]>();
             filteredAccounts.forEach((acc) => {
               const key = acc.role || "user";
@@ -918,10 +913,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 />
               </div>
 
-              {!editingAccount && (
                 <div className="space-y-1.5">
                   <label className="block font-extrabold text-slate-700 dark:text-slate-200">
-                    كلمة المرور (اختيارية لإنشاء حساب دخول)
+                    {editingAccount ? "كلمة مرور جديدة (اتركها فارغة دون تغيير)" : "كلمة المرور *"}
                   </label>
                   <div className="relative">
                     <input
@@ -929,7 +923,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                       dir="ltr"
                       value={formPassword}
                       onChange={(e) => setFormPassword(e.target.value)}
-                      placeholder="6 أحرف على الأقل"
+                      placeholder="8 أحرف على الأقل"
                       className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-mono font-bold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
                     />
                     <button
@@ -941,28 +935,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold leading-relaxed">
-                    عند إدخال كلمة مرور ورقم موبايل، يُنشأ حساب الدخول عبر Supabase Auth تلقائياً بصيغة{" "}
-                    <span className="font-mono">رقم_الموبايل@qqq.app</span> دون حفظ كلمة المرور في الجدول.
-                  </p>
                 </div>
-              )}
-
-              {showOptionalEmailField && (
-                <div className="space-y-1.5">
-                  <label className="block font-extrabold text-slate-700 dark:text-slate-200">
-                    البريد الإلكتروني (للدخول)
-                  </label>
-                  <input
-                    type="email"
-                    dir="ltr"
-                    value={formEmail}
-                    onChange={(e) => setFormEmail(e.target.value)}
-                    placeholder="user@example.com"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-mono font-bold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
-                  />
-                </div>
-              )}
 
               <div className="space-y-1.5">
                 <label className="block font-extrabold text-slate-700 dark:text-slate-200">
