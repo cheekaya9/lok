@@ -21,6 +21,7 @@ import {
   rowToDbWithValidation,
   NUMERIC_DB_COLUMNS,
 } from "../../utils/invoiceMapper";
+import { ImportedRowStyleData } from "../../utils/excelStyles";
 
 export interface ExcelUpsertPlan {
   sourceLabel: string;
@@ -31,16 +32,22 @@ export interface ExcelUpsertPlan {
   skippedNoSenderCount: number;
   hadMissingCodes: boolean;
   targetDailies: string[];
+  styleByConflictKey: Record<string, ImportedRowStyleData>;
 }
 
 interface ExcelUpsertModalProps {
   isOpen: boolean;
   sourceLabel: string;
   rawRows: InvoiceRow[];
+  importedRowStyles?: Map<number, ImportedRowStyleData>;
   defaultDaily: string;
   currentUsername: string;
   onClose: () => void;
-  onSuccess: (targetDailies: string[], uploadedCount: number) => void;
+  onSuccess: (
+    targetDailies: string[],
+    uploadedCount: number,
+    styleByConflictKey?: Record<string, ImportedRowStyleData>
+  ) => void;
 }
 
 function isEmptyDbValue(val: unknown): boolean {
@@ -53,6 +60,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
   isOpen,
   sourceLabel,
   rawRows,
+  importedRowStyles,
   defaultDaily,
   currentUsername,
   onClose,
@@ -78,12 +86,12 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
       setPlan(null);
 
       try {
-        // 1. Keep ONLY rows that have non-empty "الراسل" (sender) while preserving original 1-based row number
+        // 1. Keep ONLY rows that have non-empty "الراسل" (sender) while preserving original index
         let skippedNoSenderCount = 0;
-        const senderValidEntries: Array<{ row: InvoiceRow; rowNumber: number }> = [];
+        const senderValidEntries: Array<{ row: InvoiceRow; rowNumber: number; rawIndex: number }> = [];
         rawRows.forEach((r, idx) => {
           if (r.sender && r.sender.trim().length > 0) {
-            senderValidEntries.push({ row: r, rowNumber: idx + 1 });
+            senderValidEntries.push({ row: r, rowNumber: idx + 1, rawIndex: idx });
           } else {
             skippedNoSenderCount++;
           }
@@ -95,12 +103,13 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
         // 2. Ensure every row has a daily name
         const normalizedDaily = defaultDaily.trim();
-        const rowsWithDaily = senderValidEntries.map(({ row: r, rowNumber }) => ({
+        const rowsWithDaily = senderValidEntries.map(({ row: r, rowNumber, rawIndex }) => ({
           row: {
             ...r,
             daily: (r.daily || "").trim() || normalizedDaily,
           },
           rowNumber,
+          rawIndex,
         }));
 
         if (rowsWithDaily.some(({ row: r }) => !r.daily)) {
@@ -129,8 +138,9 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
         const preparedDbRows: Record<string, any>[] = [];
         const allValidationIssues: NumericValidationIssue[] = [];
+        const styleByConflictKey: Record<string, ImportedRowStyleData> = {};
 
-        for (const { row: r, rowNumber } of rowsWithDaily) {
+        for (const { row: r, rowNumber, rawIndex } of rowsWithDaily) {
           const rowDaily = r.daily.trim();
           let rowCode = (r.code || "").trim();
 
@@ -144,6 +154,10 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
           allKnownCodes.add(rowCode);
 
           const conflictKey = `${rowDaily}|||${rowCode}`;
+          const extractedStyle = importedRowStyles?.get(rawIndex);
+          if (extractedStyle) {
+            styleByConflictKey[conflictKey] = extractedStyle;
+          }
           const existingDb = existingMap.get(conflictKey);
 
           const rowCandidate: InvoiceRow = {
@@ -234,6 +248,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
           skippedNoSenderCount,
           hadMissingCodes,
           targetDailies,
+          styleByConflictKey,
         });
         setTotalCount(preparedDbRows.length);
         setPhase("confirm");
@@ -249,7 +264,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, rawRows, defaultDaily, currentUsername, sourceLabel]);
+  }, [isOpen, rawRows, importedRowStyles, defaultDaily, currentUsername, sourceLabel]);
 
   const handleConfirmUpload = async () => {
     if (!plan || plan.dbRows.length === 0) return;
@@ -275,7 +290,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
     setUploadedCount(result.uploadedCount);
     setPhase("done");
-    onSuccess(plan.targetDailies, result.uploadedCount);
+    onSuccess(plan.targetDailies, result.uploadedCount, plan.styleByConflictKey);
   };
 
   useEffect(() => {

@@ -70,7 +70,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             <div className="p-4 rounded-2xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30">
               <span className="text-xs text-blue-500 font-bold block">إجمالي الشحنات</span>
               <span className="text-2xl font-black text-blue-600 dark:text-blue-400 block mt-1">
-                {invoiceStatistics.total.toLocaleString()}
+                {invoiceStatistics.total.toLocaleString("en-US")}
               </span>
             </div>
             <div className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/30">

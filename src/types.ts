@@ -27,6 +27,7 @@ export interface InvoiceRow {
   archive?: string;
   _search?: string;
   _dup?: boolean;
+  _excelRowIndex?: number;
 }
 
 export type HistoryActionType =
@@ -43,6 +44,7 @@ export interface ActionHistoryEntry {
   actionType: HistoryActionType;
   id: number;
   customerName: string;
+  sender?: string;
   code?: string;
   daily?: string;
   col: string;

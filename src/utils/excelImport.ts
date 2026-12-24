@@ -314,6 +314,7 @@ export function parseWorksheetToInvoices(
   const mappedRows: InvoiceRow[] = [];
 
   rawRows.forEach((raw) => {
+    const excelRowNum = (raw as { __rowNum__?: number }).__rowNum__;
     const row: InvoiceRow = {
       _id: 0,
       m: "",
@@ -359,6 +360,9 @@ export function parseWorksheetToInvoices(
     }
 
     row._id = mappedRows.length + 1;
+    if (typeof excelRowNum === "number" && excelRowNum >= 0) {
+      row._excelRowIndex = excelRowNum;
+    }
     row.phone = normalizePhone(row.phone);
     row.altPhone = normalizePhone(row.altPhone);
     row._search = buildSearchIndex(row);
@@ -366,6 +370,46 @@ export function parseWorksheetToInvoices(
   });
 
   return mappedRows;
+}
+
+/**
+ * Builds a map from 0-based absolute Excel column index to InvoiceRow field key
+ * using the chosen header row. Used to align extracted OOXML cell styles with fields.
+ */
+export function buildColumnIndexFieldMap(
+  workbook: XLSX.WorkBook,
+  sheetName: string,
+  headerRowIndex = 0
+): Map<number, keyof InvoiceRow> {
+  const map = new Map<number, keyof InvoiceRow>();
+  const sheet = workbook.Sheets[sheetName];
+  if (!sheet || !sheet["!ref"]) return map;
+
+  const fullRange = XLSX.utils.decode_range(sheet["!ref"]);
+  const safeHeaderRow = Math.max(0, headerRowIndex);
+  if (safeHeaderRow > fullRange.e.r) return map;
+
+  const headerMatrix = XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: "",
+    range: {
+      s: { r: safeHeaderRow, c: fullRange.s.c },
+      e: { r: safeHeaderRow, c: fullRange.e.c },
+    },
+  }) as unknown[][];
+
+  const headerCells = Array.isArray(headerMatrix[0])
+    ? headerMatrix[0].map((v) => String(v ?? "").trim())
+    : [];
+
+  headerCells.forEach((headerText, offset) => {
+    const fieldKey = COLUMN_NAME_MAP[headerText];
+    if (fieldKey) {
+      map.set(fullRange.s.c + offset, fieldKey);
+    }
+  });
+
+  return map;
 }
 
 export interface PastedFieldOption {

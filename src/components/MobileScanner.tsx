@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import { Camera, RefreshCw, Send, ShieldAlert, Wifi, CheckCircle, List, Phone, User, AlertCircle, Sparkles } from "lucide-react";
+import { formatEnglishTime } from "../utils/helpers";
 
 interface MobileScannerProps {
   session: string;
@@ -49,7 +50,7 @@ export function MobileScanner({ session, repName }: MobileScannerProps) {
     if (!cleanCode) return;
 
     // Check duplicate local log
-    const timestamp = new Date().toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const timestamp = formatEnglishTime(new Date());
     const newItem: ScannedItem = { code: cleanCode, timestamp, status: "sending" };
     setScannedItems((prev) => [newItem, ...prev]);
 

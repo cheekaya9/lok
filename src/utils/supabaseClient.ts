@@ -1,9 +1,28 @@
 import { createClient } from "@supabase/supabase-js";
 
-export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || "").trim();
-export const SUPABASE_PUBLISHABLE_KEY = (
+const DEFAULT_SUPABASE_URL = "https://ezplykexaagissypwltx.supabase.co";
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
+  "sb_publishable__vHtWmCiLe3r93plldKS2A_hHwsY7_r";
+
+const RAW_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || "").trim();
+const RAW_SUPABASE_PUBLISHABLE_KEY = (
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || ""
 ).trim();
+
+const isPlaceholderUrl = (val: string) =>
+  !val || val.toLowerCase().includes("your-project");
+
+const isPlaceholderKey = (val: string) =>
+  !val || val.toLowerCase().includes("your_key");
+
+export const SUPABASE_URL = isPlaceholderUrl(RAW_SUPABASE_URL)
+  ? DEFAULT_SUPABASE_URL
+  : RAW_SUPABASE_URL;
+export const SUPABASE_PUBLISHABLE_KEY = isPlaceholderKey(
+  RAW_SUPABASE_PUBLISHABLE_KEY
+)
+  ? DEFAULT_SUPABASE_PUBLISHABLE_KEY
+  : RAW_SUPABASE_PUBLISHABLE_KEY;
 
 export const isSupabaseConfigured =
   SUPABASE_URL.length > 0 && SUPABASE_PUBLISHABLE_KEY.length > 0;
@@ -229,3 +248,46 @@ export async function signInWithSupabaseCredentials(
 
   return profile;
 }
+
+/**
+ * Verifies the currently signed-in user's password against Supabase Auth
+ * using an ephemeral non-persistent client so the active session is untouched.
+ */
+export async function verifyCurrentUserPassword(
+  password: string
+): Promise<void> {
+  if (!password) {
+    throw new Error("يرجى إدخال كلمة المرور لتأكيد الحذف.");
+  }
+
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user?.email) {
+    throw new Error("تعذر التحقق من حسابك الحالي. يرجى إعادة تسجيل الدخول.");
+  }
+
+  const ephemeralClient = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { error } = await ephemeralClient.auth.signInWithPassword({
+    email: user.email,
+    password,
+  });
+
+  if (error) {
+    const rawMsg = (error.message || "").toLowerCase();
+    if (rawMsg.includes("invalid login credentials")) {
+      throw new Error("كلمة المرور غير صحيحة. لم يتم تنفيذ الحذف.");
+    }
+    throw new Error("تعذر التحقق من كلمة المرور: " + error.message);
+  }
+}
+

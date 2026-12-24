@@ -1,5 +1,5 @@
 import { InvoiceRow } from "../types";
-import { buildSearchIndex } from "./helpers";
+import { buildSearchIndex, toEnglishDigits } from "./helpers";
 
 /**
  * Exact mapping between InvoiceRow keys (app) and public.invoices Arabic column names (DB).
@@ -152,25 +152,25 @@ export function dbToRow(dbRow: Record<string, any>): InvoiceRow {
 
   const row: InvoiceRow = {
     _id: Number(dbRow["id"]),
-    m: toStringValue(dbRow["m"]),
+    m: toEnglishDigits(toStringValue(dbRow["m"])),
     customerName: toStringValue(dbRow["اسم العميل"]),
     address: toStringValue(dbRow["العنوان"]),
     zone: toStringValue(dbRow["الزون"]),
     product: toStringValue(dbRow["المنتج"]),
-    phone: primaryPhone || fallbackPhone,
-    altPhone: toStringValue(dbRow["هاتف بديل"]),
-    amount: toStringValue(dbRow["المبلغ"]),
+    phone: toEnglishDigits(primaryPhone || fallbackPhone),
+    altPhone: toEnglishDigits(toStringValue(dbRow["هاتف بديل"])),
+    amount: toEnglishDigits(toStringValue(dbRow["المبلغ"])),
     sender: toStringValue(dbRow["الراسل"]),
     code: toStringValue(dbRow["كود الشحنة"]),
     rep: toStringValue(dbRow["المندوب"]),
     status: toStringValue(dbRow["الحالة"]),
     statusReason: toStringValue(dbRow["سبب الحالة"]),
-    adjustedPrice: toStringValue(dbRow["المدفوع"]),
-    date: toStringValue(dbRow["التاريخ"]),
-    net: toStringValue(dbRow["الصافي"]),
-    shipping: toStringValue(dbRow["الشحن"]),
-    closing: toStringValue(dbRow["تقفيل"]),
-    repCommission: toStringValue(dbRow["عمولة المندوب"]),
+    adjustedPrice: toEnglishDigits(toStringValue(dbRow["المدفوع"])),
+    date: toEnglishDigits(toStringValue(dbRow["التاريخ"])),
+    net: toEnglishDigits(toStringValue(dbRow["الصافي"])),
+    shipping: toEnglishDigits(toStringValue(dbRow["الشحن"])),
+    closing: toEnglishDigits(toStringValue(dbRow["تقفيل"])),
+    repCommission: toEnglishDigits(toStringValue(dbRow["عمولة المندوب"])),
     daily: toStringValue(dbRow["اليومية"]),
     event: toStringValue(dbRow["حدث"]),
     employeeName: toStringValue(dbRow["الموظف"]),

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, ChevronDown, Search, X, Check } from "lucide-react";
 import { DailyArchiveMode, DailySummaries } from "../../utils/invoicesApi";
-import { normalizeArabic } from "../../utils/helpers";
+import { normalizeArabic, toEnglishDigits } from "../../utils/helpers";
 
 interface DailyFilterBarProps {
   mode: DailyArchiveMode;
@@ -105,8 +105,8 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
     selectedDailies.length === 0
       ? "اختر اليومية"
       : selectedDailies.length === 1
-      ? selectedDailies[0]
-      : `${selectedDailies.length} يوميات مختارة`;
+      ? toEnglishDigits(selectedDailies[0])
+      : `${selectedDailies.length.toLocaleString("en-US")} يوميات مختارة`;
 
   const hasNoSelection = selectedDailies.length === 0;
 
@@ -172,7 +172,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
                 ? "bg-red-50/60 dark:bg-red-950/25 border-red-300 dark:border-red-800/70 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
                 : "bg-slate-50 dark:bg-slate-950/60 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
             }`}
-            title={selectedDailies.length > 1 ? selectedDailies.join("، ") : triggerLabel}
+            title={selectedDailies.length > 1 ? selectedDailies.map(toEnglishDigits).join("، ") : triggerLabel}
           >
             <span className="flex items-center gap-1.5 min-w-0">
               <Calendar
@@ -313,7 +313,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
                             {checked && <Check className="w-3 h-3 stroke-[3]" />}
                           </span>
                           <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                            {item.daily}
+                            {toEnglishDigits(item.daily)}
                           </span>
                           {mode === "archived" && (
                             <span className="text-[10px] font-extrabold text-red-600 dark:text-red-400 shrink-0">

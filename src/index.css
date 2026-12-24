@@ -81,6 +81,41 @@
   animation: flash-fast-rose 0.65s infinite ease-in-out;
 }
 
+@keyframes stat-card-blink {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 2px rgba(var(--stat-pulse-rgb, 37, 99, 235), 0.92),
+      0 0 18px 2px rgba(var(--stat-pulse-rgb, 37, 99, 235), 0.58);
+    filter: brightness(1.06);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 0px rgba(var(--stat-pulse-rgb, 37, 99, 235), 0.25),
+      0 0 6px 0px rgba(var(--stat-pulse-rgb, 37, 99, 235), 0.16);
+    filter: brightness(0.95);
+  }
+}
+
+.animate-stat-card-blink {
+  animation: stat-card-blink 0.85s infinite ease-in-out;
+  z-index: 1;
+}
+
+.stat-pulse-blue { --stat-pulse-rgb: 37, 99, 235; }
+.stat-pulse-amber { --stat-pulse-rgb: 217, 119, 6; }
+.stat-pulse-teal { --stat-pulse-rgb: 13, 148, 136; }
+.stat-pulse-orange { --stat-pulse-rgb: 234, 88, 12; }
+.stat-pulse-indigo { --stat-pulse-rgb: 79, 70, 229; }
+.stat-pulse-rose { --stat-pulse-rgb: 225, 29, 72; }
+.stat-pulse-red { --stat-pulse-rgb: 220, 38, 38; }
+.stat-pulse-slate { --stat-pulse-rgb: 71, 85, 105; }
+.stat-pulse-emerald { --stat-pulse-rgb: 5, 150, 105; }
+.stat-pulse-cyan { --stat-pulse-rgb: 8, 145, 178; }
+.stat-pulse-purple { --stat-pulse-rgb: 147, 51, 234; }
+.stat-pulse-yellow { --stat-pulse-rgb: 202, 138, 4; }
+.stat-pulse-violet { --stat-pulse-rgb: 124, 58, 237; }
+.stat-pulse-sky { --stat-pulse-rgb: 2, 132, 199; }
+
 @keyframes col-filter-flash {
   0%, 100% {
     background-color: rgba(217, 119, 6, 0.92);

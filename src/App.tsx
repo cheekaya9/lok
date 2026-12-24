@@ -66,14 +66,18 @@ import {
   UserX,
   PauseCircle,
   Filter,
-  Package
+  Package,
+  Eye,
+  EyeOff,
+  Lock,
+  Loader2
 } from "lucide-react";
 
 import { InvoiceRow, ActionHistoryEntry, HistoryActionType, ColumnConfig } from "./types";
 import { MobileScanner } from "./components/MobileScanner";
 import { AnalyticsModal } from "./components/analytics/AnalyticsModal";
 import { ColumnsModal } from "./components/dialogs/ColumnsModal";
-import { HistoryModal } from "./components/dialogs/HistoryModal";
+import { HistoryPage } from "./components/history/HistoryPage";
 import { StatCardsModal } from "./components/dialogs/StatCardsModal";
 import { SupervisorModal } from "./components/dialogs/SupervisorModal";
 import { GenCodeModal } from "./components/dialogs/GenCodeModal";
@@ -99,24 +103,32 @@ import {
   EditConfirmChangeItem,
   PendingTableEditConfirm,
 } from "./components/dialogs/EditConfirmModal";
+import {
+  DeleteProgressModal,
+  DeleteProgressState,
+} from "./components/dialogs/DeleteProgressModal";
 import { LoginPage } from "./components/auth/LoginPage";
 import {
   AppUserProfile,
   fetchAndValidateUserProfile,
   supabase,
+  verifyCurrentUserPassword,
 } from "./utils/supabaseClient";
+import { touchUserLastSeen } from "./utils/accountsApi";
 import {
+  DELETE_BATCH_SIZE,
   DailyArchiveMode,
   DailySummaries,
-  deleteInvoiceById,
+  deleteInvoicesByIdsVerified,
   fetchDailySummaries,
   fetchInvoicesByDailies,
-  fetchRawInvoiceById,
+  fetchRawInvoicesByIds,
   insertInvoiceRow,
   insertRawInvoiceRow,
   isAbortError,
   sortDailySummaryItems,
   updateInvoiceFields,
+  verifyInvoicesStillExist,
 } from "./utils/invoicesApi";
 import { generateShipmentCode } from "./utils/invoiceMapper";
 import { QrModal } from "./components/qr/QrModal";
@@ -126,15 +138,25 @@ import {
   normalizePhone,
   buildSearchIndex,
   formatCurrency,
+  formatEnglishDate,
+  formatEnglishTime,
+  formatHistoryEntryDate,
+  formatHistoryEntryTime,
   UNIFIED_STATUSES,
   getUnifiedStatus
 } from "./utils/helpers";
 import {
   EXCEL_ACCEPT_ATTRIBUTE,
   SheetMetadata,
+  buildColumnIndexFieldMap,
   extractSheetsMetadata,
   readWorkbookFromBytes,
 } from "./utils/excelImport";
+import {
+  CellColorStyle,
+  ImportedRowStyleData,
+  extractExcelStylesForInvoices,
+} from "./utils/excelStyles";
 
 import { isTauriAvailable, exportExcelFilesToDesktop, openExportFolder, invokeTauri } from "./utils/tauriExport";
 
@@ -153,6 +175,7 @@ import {
 
 // Default columns definitions
 const INITIAL_COLUMNS: ColumnConfig[] = [
+  { key: "quickRep", label: "تعيين سريع", visible: true, width: 130 },
   { key: "m", label: "m", visible: true, width: 60 },
   { key: "customerName", label: "اسم العميل", visible: true, width: 180 },
   { key: "address", label: "العنوان", visible: false, width: 220 },
@@ -338,7 +361,9 @@ export default function App() {
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string>("");
   const isAuthenticated = authUser !== null;
-  const [activePage, setActivePage] = useState<"shipments" | "accounts">("shipments");
+  const userRole = (authUser?.role || "").trim().toLowerCase();
+  const canDeleteShipments = userRole === "manager" || userRole === "admin";
+  const [activePage, setActivePage] = useState<"shipments" | "history" | "accounts">("shipments");
 
   // Daily filter & Supabase live loading states (persisted in localStorage)
   const DAILY_MODE_STORAGE_KEY = "lok_daily_mode";
@@ -413,6 +438,7 @@ export default function App() {
     sourceLabel: string;
     rawRows: InvoiceRow[];
     defaultDaily: string;
+    importedRowStyles?: Map<number, ImportedRowStyleData>;
   } | null>(null);
 
   const [employeeName, setEmployeeName] = useState<string>("");
@@ -463,6 +489,7 @@ export default function App() {
 
   const [pendingWorkbook, setPendingWorkbook] = useState<{
     workbook: XLSX.WorkBook;
+    rawBytes: Uint8Array;
     sheets: SheetMetadata[];
     fileName: string;
     sourcePath: string;
@@ -476,13 +503,40 @@ export default function App() {
 
   const handleUnifiedImportConfirm = async (payload: UnifiedImportConfirmPayload) => {
     if (!pendingWorkbook) return;
-    const { fileName: importedFileName } = pendingWorkbook;
+    const {
+      fileName: importedFileName,
+      workbook: importedWorkbook,
+      rawBytes: importedBytes,
+    } = pendingWorkbook;
 
     setPendingWorkbook(null);
+
+    let importedRowStyles: Map<number, ImportedRowStyleData> | undefined;
+    try {
+      const colIdxToField = buildColumnIndexFieldMap(
+        importedWorkbook,
+        payload.sheetName,
+        payload.headerRowIndex
+      );
+      const extracted = await extractExcelStylesForInvoices(
+        importedBytes,
+        importedFileName,
+        payload.sheetName,
+        colIdxToField,
+        payload.parsedInvoices
+      );
+      if (extracted.size > 0) {
+        importedRowStyles = extracted;
+      }
+    } catch {
+      // Non-fatal: continue importing data even if style extraction fails
+    }
+
     setPendingUpsert({
       sourceLabel: `ملف إكسل: ${importedFileName} (${payload.sheetName})`,
       rawRows: payload.parsedInvoices,
       defaultDaily: payload.dailyName.trim(),
+      importedRowStyles,
     });
   };
 
@@ -526,6 +580,7 @@ export default function App() {
           setIsLoading(false);
           setPendingWorkbook({
             workbook,
+            rawBytes: bytes,
             sheets,
             fileName: name,
             sourcePath: path,
@@ -585,6 +640,7 @@ export default function App() {
   const [activeStatTab, setActiveStatTab] = useState<string>(() => {
     return localStorage.getItem("fatori_active_stat_tab") || "all";
   });
+  const [pulsingStatCardKey, setPulsingStatCardKey] = useState<string | null>(null);
 
   // Sync Search & Filter states to storage
   useEffect(() => {
@@ -614,18 +670,30 @@ export default function App() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Merge to ensure new columns defined in INITIAL_COLUMNS are preserved
-          return INITIAL_COLUMNS.map(col => {
-            const savedCol = parsed.find((p: any) => p.key === col.key);
-            if (savedCol) {
-              return {
-                ...col,
-                visible: typeof savedCol.visible === "boolean" ? savedCol.visible : col.visible,
-                width: typeof savedCol.width === "number" ? savedCol.width : col.width
-              };
+          // Preserve saved column order while ensuring newly defined columns appear
+          const merged: ColumnConfig[] = [];
+          const seen = new Set<string>();
+          for (const p of parsed) {
+            const match = INITIAL_COLUMNS.find((c) => c.key === p?.key);
+            if (match && !seen.has(match.key)) {
+              seen.add(match.key);
+              merged.push({
+                ...match,
+                visible: typeof p.visible === "boolean" ? p.visible : match.visible,
+                width: typeof p.width === "number" ? p.width : match.width,
+              });
             }
-            return col;
+          }
+          INITIAL_COLUMNS.forEach((col, idx) => {
+            if (!seen.has(col.key)) {
+              if (col.key === "quickRep") {
+                merged.unshift(col);
+              } else {
+                merged.splice(Math.min(idx, merged.length), 0, col);
+              }
+            }
           });
+          return merged;
         }
       } catch (e) {}
     }
@@ -680,15 +748,15 @@ export default function App() {
     localStorage.setItem("fatori_col_filters", JSON.stringify(colFilters));
   }, [colFilters]);
 
-  // Active view lists for Sidebar (all columns available, synced with saved config)
+  // Active view lists for Sidebar (all data columns available, synced with saved config)
   const [sidebarTabsConfig, setSidebarTabsConfig] = useState<Array<{ key: string; label: string; visible: boolean }>>(() => {
+    const dataCols = INITIAL_COLUMNS.filter((col) => col.key !== "quickRep");
     const defaultVisibleKeys = new Set(["sender", "rep", "status"]);
-    const defaultTabs = INITIAL_COLUMNS.map((col) => ({
+    const defaultTabs = dataCols.map((col) => ({
       key: col.key,
       label: col.label,
       visible: defaultVisibleKeys.has(col.key),
     }));
-
     const saved = localStorage.getItem("fatori_sidebar_tabs_config");
     if (saved) {
       try {
@@ -698,7 +766,7 @@ export default function App() {
           const seen = new Set<string>();
 
           parsed.forEach((item) => {
-            const matchingCol = INITIAL_COLUMNS.find((c) => c.key === item.key);
+            const matchingCol = dataCols.find((c) => c.key === item.key);
             if (matchingCol && !seen.has(item.key)) {
               seen.add(item.key);
               merged.push({
@@ -709,7 +777,7 @@ export default function App() {
             }
           });
 
-          INITIAL_COLUMNS.forEach((col) => {
+          dataCols.forEach((col) => {
             if (!seen.has(col.key)) {
               merged.push({
                 key: col.key,
@@ -871,14 +939,15 @@ export default function App() {
         actionType: (h.actionType as HistoryActionType) || "cell_edit",
         id: Number(h.id) || 0,
         customerName: h.customerName || "غير محدد",
-        code: h.code || "",
+        sender: h.sender || h.deletedRow?.sender || "",
+        code: h.code || h.deletedRow?.code || "",
         daily: h.daily || "",
         col: h.col || "",
         colLabel: h.colLabel || h.col || "",
         oldVal: String(h.oldVal ?? ""),
         newVal: String(h.newVal ?? ""),
-        time: h.time || "",
-        date: h.date || "",
+        time: formatHistoryEntryTime({ time: h.time, timestamp: Number(h.timestamp) }),
+        date: formatHistoryEntryDate({ date: h.date, timestamp: Number(h.timestamp) }),
         timestamp: Number(h.timestamp) || i + 1,
         editorName: h.editorName || "مستخدم",
         eventLabel: h.eventLabel,
@@ -924,14 +993,15 @@ export default function App() {
         actionType: params.actionType,
         id: params.id,
         customerName: (params.row?.customerName || "").trim() || "غير محدد",
+        sender: (params.row?.sender || "").trim(),
         code: (params.row?.code || "").trim(),
         daily: (params.row?.daily || "").trim(),
         col: params.col,
         colLabel: params.colLabel || params.col,
         oldVal: params.oldVal,
         newVal: params.newVal,
-        time: now.toLocaleTimeString("ar-EG"),
-        date: now.toLocaleDateString("ar-EG"),
+        time: formatEnglishTime(now),
+        date: formatEnglishDate(now),
         timestamp: now.getTime(),
         editorName: supervisorNameRef.current.trim() || "مستخدم",
         eventLabel: params.eventLabel,
@@ -946,7 +1016,6 @@ export default function App() {
     []
   );
   const [selectedRowIds, setSelectedRowIds] = useState<Set<number>>(new Set());
-  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
   const [isAddDataModalOpen, setIsAddDataModalOpen] = useState<boolean>(false);
   const [isChartsModalOpen, setIsChartsModalOpen] = useState<boolean>(false);
   const [isColumnsModalOpen, setIsColumnsModalOpen] = useState<boolean>(false);
@@ -973,10 +1042,37 @@ export default function App() {
   } | null>(null);
   const [pendingTableEdit, setPendingTableEdit] = useState<PendingTableEditConfirm | null>(null);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState<boolean>(false);
+  const [deletePassword, setDeletePassword] = useState<string>("");
+  const [showDeletePassword, setShowDeletePassword] = useState<boolean>(false);
+  const [deletePasswordError, setDeletePasswordError] = useState<string>("");
+  const [isVerifyingDeletePassword, setIsVerifyingDeletePassword] = useState<boolean>(false);
+  const [deleteProgress, setDeleteProgress] = useState<DeleteProgressState>({
+    isOpen: false,
+    phase: "fetching",
+    total: 0,
+    processed: 0,
+    deletedCount: 0,
+    failedCount: 0,
+    statusText: "",
+    errors: [],
+    remainingRows: [],
+  });
   const [openColorPicker, setOpenColorPicker] = useState<"bg" | "text" | null>(null);
+  const [openToolbarColorPicker, setOpenToolbarColorPicker] = useState<"bg" | "text" | null>(null);
+  const toolbarColorPickerRef = useRef<HTMLDivElement | null>(null);
+  const fillSwatches = ["#fef9c3", "#dcfce7", "#dbeafe", "#fee2e2", "#f3e8ff", "#ffedd5"];
+  const textSwatches = ["#0f172a", "#dc2626", "#15803d", "#1d4ed8", "#7e22ce", "#c2410c", "#ffffff"];
   const [rowStyles, setRowStyles] = useState<Record<number, { bg?: string; color?: string }>>(() => {
     try {
       const saved = localStorage.getItem("fatori_row_styles");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [cellStyles, setCellStyles] = useState<Record<number, Record<string, CellColorStyle>>>(() => {
+    try {
+      const saved = localStorage.getItem("fatori_cell_styles");
       return saved ? JSON.parse(saved) : {};
     } catch {
       return {};
@@ -1009,6 +1105,14 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [rowStyles]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("fatori_cell_styles", JSON.stringify(cellStyles));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cellStyles]);
 
   // Mobile QR Simulation
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
@@ -1182,13 +1286,25 @@ export default function App() {
     };
   }, []);
 
+  // Update active user's last_seen timestamp in Supabase (non-blocking, skips if column missing)
+  useEffect(() => {
+    if (!authUser?.id) return;
+    touchUserLastSeen(authUser.id);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        touchUserLastSeen(authUser.id);
+      }
+    }, 120000);
+    return () => window.clearInterval(intervalId);
+  }, [authUser?.id]);
+
   // Helper to load daily summaries and/or selected dailies from Supabase with cancellation
   const loadDailiesData = useCallback(
     async (opts: {
       mode: DailyArchiveMode;
       dailies: string[];
       refreshSummaries: boolean;
-    }) => {
+    }): Promise<InvoiceRow[] | null> => {
       cancelActiveLoad();
       const controller = new AbortController();
       loadAbortRef.current = controller;
@@ -1209,7 +1325,7 @@ export default function App() {
 
         if (opts.refreshSummaries) {
           const summaries = await fetchDailySummaries(controller.signal);
-          if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+          if (seq !== loadSeqRef.current || controller.signal.aborted) return null;
           setDailySummaries(summaries);
 
           const validSet = new Set(
@@ -1225,14 +1341,14 @@ export default function App() {
         }
 
         if (effectiveDailies.length === 0) {
-          if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+          if (seq !== loadSeqRef.current || controller.signal.aborted) return null;
           setInvoices([]);
           setSelectedRowIds(new Set());
           setModifiedCells({});
           setCurrentPage(1);
           setFileName("");
           setDataError("");
-          return;
+          return [];
         }
 
         setIsDataLoading(true);
@@ -1241,7 +1357,7 @@ export default function App() {
           opts.mode,
           controller.signal
         );
-        if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+        if (seq !== loadSeqRef.current || controller.signal.aborted) return null;
 
         setInvoices(rows);
         setSelectedRowIds(new Set());
@@ -1253,11 +1369,13 @@ export default function App() {
             ? `يومية: ${effectiveDailies[0]}${modeSuffix}`
             : `${effectiveDailies.length} يوميات مختارة${modeSuffix}`
         );
+        return rows;
       } catch (err: any) {
         if (seq !== loadSeqRef.current || controller.signal.aborted || isAbortError(err)) {
-          return;
+          return null;
         }
         setDataError(err?.message || "تعذر تحميل البيانات من قاعدة البيانات.");
+        return null;
       } finally {
         if (seq === loadSeqRef.current) {
           setIsDataLoading(false);
@@ -1432,6 +1550,7 @@ export default function App() {
           setIsLoading(false);
           setPendingWorkbook({
             workbook,
+            rawBytes: data,
             sheets,
             fileName: file.name,
             sourcePath: "",
@@ -1982,6 +2101,28 @@ export default function App() {
       setOpenColorPicker(null);
     }
   }, [selectedRowIds.size]);
+
+  // Close top toolbar color picker on outside click or Escape
+  useEffect(() => {
+    if (!openToolbarColorPicker) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        toolbarColorPickerRef.current &&
+        !toolbarColorPickerRef.current.contains(e.target as Node)
+      ) {
+        setOpenToolbarColorPicker(null);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenToolbarColorPicker(null);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [openToolbarColorPicker]);
 
   // Clear staged bulk modal inputs when selection becomes empty
   useEffect(() => {
@@ -2543,6 +2684,131 @@ export default function App() {
       }
     },
     [invoices, showToast]
+  );
+
+  // Revert multiple selected history entries sequentially and persist every change to Supabase
+  const revertHistoryEntries = useCallback(
+    async (entries: ActionHistoryEntry[]) => {
+      const targets = entries.filter((e) => !e.reverted);
+      if (targets.length === 0) return;
+
+      const succeededIds = new Set<string>();
+      const restoredRows: InvoiceRow[] = [];
+      const restoredStyles: Record<number, { bg?: string; color?: string }> = {};
+      const cellUpdates = new Map<number, Record<string, string>>();
+      const colorPatches: Array<{ id: number; prop: "bg" | "color"; val: string }> = [];
+      const clearedModKeys: string[] = [];
+      let failedCount = 0;
+      let firstError = "";
+
+      for (const entry of targets) {
+        if (entry.actionType === "delete") {
+          if (!entry.deletedRawDbRow && !entry.deletedRow) {
+            failedCount++;
+            if (!firstError) firstError = "لا تتوفر بيانات كاملة لبعض الشحنات المحذوفة";
+            continue;
+          }
+          try {
+            const inserted = entry.deletedRawDbRow
+              ? await insertRawInvoiceRow(entry.deletedRawDbRow)
+              : await insertInvoiceRow(entry.deletedRow!);
+            restoredRows.push(inserted);
+            if (entry.deletedRowStyle) {
+              restoredStyles[inserted._id] = entry.deletedRowStyle;
+            }
+            succeededIds.add(entry.entryId);
+          } catch (err: any) {
+            failedCount++;
+            if (!firstError) firstError = err?.message || String(err);
+          }
+          continue;
+        }
+
+        if (entry.actionType === "color_bg" || entry.actionType === "color_text") {
+          const prop = entry.actionType === "color_bg" ? "bg" : "color";
+          colorPatches.push({ id: entry.id, prop, val: entry.oldVal || "" });
+          succeededIds.add(entry.entryId);
+          continue;
+        }
+
+        // Standard cell value revert in Supabase
+        try {
+          await updateInvoiceFields(entry.id, {
+            [entry.col]: entry.oldVal,
+            employeeName: supervisorNameRef.current,
+            event: `تراجع جماعي عن تعديل ${entry.colLabel || entry.col}`,
+          } as Partial<InvoiceRow>);
+
+          const existingPatch = cellUpdates.get(entry.id) || {};
+          existingPatch[entry.col] = entry.oldVal;
+          cellUpdates.set(entry.id, existingPatch);
+          clearedModKeys.push(`${entry.id}_${entry.col}`);
+          succeededIds.add(entry.entryId);
+        } catch (err: any) {
+          failedCount++;
+          if (!firstError) firstError = err?.message || String(err);
+        }
+      }
+
+      if (restoredRows.length > 0 || cellUpdates.size > 0) {
+        setInvoices((prev) => {
+          let next = prev.map((row) => {
+            const patch = cellUpdates.get(row._id);
+            if (!patch) return row;
+            const updated = { ...row, ...patch };
+            updated._search = buildSearchIndex(updated);
+            return updated;
+          });
+          if (restoredRows.length > 0) {
+            const existingIds = new Set(next.map((r) => r._id));
+            const toAdd = restoredRows.filter((r) => !existingIds.has(r._id));
+            if (toAdd.length > 0) {
+              next = [...next, ...toAdd].sort((a, b) => a._id - b._id);
+            }
+          }
+          return next;
+        });
+      }
+
+      if (Object.keys(restoredStyles).length > 0 || colorPatches.length > 0) {
+        setRowStyles((prev) => {
+          const next = { ...prev, ...restoredStyles };
+          for (const cp of colorPatches) {
+            const cur = next[cp.id] ? { ...next[cp.id] } : {};
+            if (cp.val) cur[cp.prop] = cp.val;
+            else delete cur[cp.prop];
+            if (cur.bg || cur.color) next[cp.id] = cur;
+            else delete next[cp.id];
+          }
+          return next;
+        });
+      }
+
+      if (clearedModKeys.length > 0) {
+        setModifiedCells((prev) => {
+          const copy = { ...prev };
+          for (const k of clearedModKeys) delete copy[k];
+          return copy;
+        });
+      }
+
+      if (succeededIds.size > 0) {
+        setHistory((prev) =>
+          prev.map((h) => (succeededIds.has(h.entryId) ? { ...h, reverted: true } : h))
+        );
+      }
+
+      if (failedCount > 0) {
+        showToast(
+          `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية وفشل ${failedCount.toLocaleString("en-US")}: ${firstError}`
+        );
+      } else {
+        showToast(
+          `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية بنجاح`
+        );
+      }
+    },
+    [showToast]
   );
 
   // Undo implementation (Ctrl+Z & header undo button) — reverts the latest non-reverted entry
@@ -3374,13 +3640,22 @@ export default function App() {
     };
   }, [fillDrag, paginatedData, applyColumnValueToRows]);
 
-  // Apply fill / text color style to selected rows (shows Before/After confirmation first)
+  // Apply fill / text color style to selected rows (or active row) with Before/After confirmation first
   const applyStyleToSelectedRows = (styleUpdate: { bg?: string | null; color?: string | null }) => {
-    if (selectedRowIds.size === 0) return;
+    const targetIds: number[] =
+      selectedRowIds.size > 0
+        ? (Array.from(selectedRowIds) as number[])
+        : activeCell
+        ? [activeCell.rowId]
+        : [];
     setOpenColorPicker(null);
+    setOpenToolbarColorPicker(null);
+    if (targetIds.length === 0) {
+      showToast("يرجى تحديد شحنة أو خلية أولاً لتطبيق اللون");
+      return;
+    }
 
     const previewItems: EditConfirmChangeItem[] = [];
-    const targetIds = Array.from(selectedRowIds) as number[];
 
     targetIds.forEach((id) => {
       const row = invoices.find((r) => r._id === id);
@@ -3388,10 +3663,18 @@ export default function App() {
       const existing = rowStyles[id] || {};
       const rowLabel = getRowDisplayLabel(row);
 
+      const existingCellMap = cellStyles[id] as Record<string, CellColorStyle> | undefined;
+      const hasCellBgOverride = existingCellMap
+        ? Object.values(existingCellMap).some((c) => Boolean(c.bg))
+        : false;
+      const hasCellTextOverride = existingCellMap
+        ? Object.values(existingCellMap).some((c) => Boolean(c.color))
+        : false;
+
       if ("bg" in styleUpdate) {
         const beforeBg = existing.bg || "";
         const afterBg = styleUpdate.bg || "";
-        if (beforeBg.toLowerCase() !== afterBg.toLowerCase()) {
+        if (beforeBg.toLowerCase() !== afterBg.toLowerCase() || hasCellBgOverride) {
           previewItems.push({
             rowId: id,
             label: rowLabel,
@@ -3406,7 +3689,7 @@ export default function App() {
       if ("color" in styleUpdate) {
         const beforeColor = existing.color || "";
         const afterColor = styleUpdate.color || "";
-        if (beforeColor.toLowerCase() !== afterColor.toLowerCase()) {
+        if (beforeColor.toLowerCase() !== afterColor.toLowerCase() || hasCellTextOverride) {
           previewItems.push({
             rowId: id,
             label: rowLabel,
@@ -3510,6 +3793,40 @@ export default function App() {
             return next;
           });
 
+          // Clear matching per-cell Excel overrides so manual toolbar/bulk color choices always win
+          setCellStyles((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            idsSnapshot.forEach((id) => {
+              const rowMap = next[id] as Record<string, CellColorStyle> | undefined;
+              if (!rowMap) return;
+              const updatedRowMap: Record<string, CellColorStyle> = {};
+              let keptAny = false;
+              Object.entries(rowMap).forEach(([colKey, st]) => {
+                const copy: CellColorStyle = { ...st };
+                if ("bg" in styleUpdate && copy.bg) {
+                  delete copy.bg;
+                  changed = true;
+                }
+                if ("color" in styleUpdate && copy.color) {
+                  delete copy.color;
+                  changed = true;
+                }
+                if (copy.bg || copy.color) {
+                  updatedRowMap[colKey] = copy;
+                  keptAny = true;
+                }
+              });
+              if (keptAny) {
+                next[id] = updatedRowMap;
+              } else {
+                delete next[id];
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
+          });
+
           if (colorHistoryEntries.length > 0) {
             setHistory((prev) => [...prev, ...colorHistoryEntries]);
           }
@@ -3539,12 +3856,13 @@ export default function App() {
       const isFormInput = tag === "input" || tag === "textarea" || tag === "select";
       const isEditableCell = !!target?.isContentEditable;
 
-      // Ignore shortcuts inside open modals (except Ctrl+S)
+      // Ignore shortcuts outside the shipments page or inside open modals (except Ctrl+S)
       if (
+        activePage !== "shipments" ||
         isBulkActionChooserOpen ||
         isBulkUpdateModalOpen ||
         isDeleteConfirmOpen ||
-        isHistoryModalOpen ||
+        deleteProgress.isOpen ||
         isAddDataModalOpen ||
         pendingBulkConfirm !== null ||
         pendingTableEdit !== null
@@ -3659,11 +3977,12 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    activePage,
     isAuthenticated,
     isBulkActionChooserOpen,
     isBulkUpdateModalOpen,
     isDeleteConfirmOpen,
-    isHistoryModalOpen,
+    deleteProgress.isOpen,
     isAddDataModalOpen,
     pendingBulkConfirm,
     pendingTableEdit,
@@ -3677,39 +3996,167 @@ export default function App() {
     showToast,
   ]);
 
-  const handleBulkDelete = () => {
+  const handleBulkHold = () => {
     if (selectedRowIds.size === 0) return;
     setOpenColorPicker(null);
+    const targetIds = new Set<number>(Array.from(selectedRowIds) as number[]);
+    applyColumnValueToRows(targetIds, "status", "معلق", "تعليق الشحنات المحددة");
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedRowIds.size === 0) return;
+    if (!canDeleteShipments) {
+      showToast("صلاحية المشرف تقتصر على التعليق فقط ولا يُسمح بالحذف.");
+      return;
+    }
+    setOpenColorPicker(null);
+    setDeletePassword("");
+    setDeletePasswordError("");
+    setShowDeletePassword(false);
     setIsDeleteConfirmOpen(true);
   };
 
-  const executeBulkDelete = () => {
-    if (selectedRowIds.size === 0) {
-      setIsDeleteConfirmOpen(false);
-      return;
-    }
-    const idsToDelete = new Set<number>(Array.from(selectedRowIds) as number[]);
-    const rowsToDelete = invoices.filter((r) => idsToDelete.has(r._id));
-    setIsDeleteConfirmOpen(false);
+  const runVerifiedBulkDelete = (rowsToDelete: InvoiceRow[]) => {
+    if (rowsToDelete.length === 0) return;
 
-    runWithSupervisor(async () => {
-      // Optimistically remove from view
-      setInvoices((prev) => prev.filter((r) => !idsToDelete.has(r._id)));
-      setSelectedRowIds(new Set());
+    const allIds = rowsToDelete.map((r) => r._id);
+    const total = rowsToDelete.length;
 
-      const deletedEntries: ActionHistoryEntry[] = [];
-      const failedRows: InvoiceRow[] = [];
-      let firstErr = "";
+    setDeleteProgress({
+      isOpen: true,
+      phase: "fetching",
+      total,
+      processed: 0,
+      deletedCount: 0,
+      failedCount: 0,
+      statusText: "جاري تحضير النسخة الاحتياطية من قاعدة البيانات قبل الحذف...",
+      errors: [],
+      remainingRows: rowsToDelete,
+    });
 
-      for (const row of rowsToDelete) {
+    (async () => {
+      const errors: string[] = [];
+      const addUniqueError = (msg: string) => {
+        const clean = msg.trim();
+        if (clean && !errors.includes(clean)) {
+          errors.push(clean);
+        }
+      };
+
+      const rawBackupMap = new Map<number, Record<string, any>>();
+      const idsReadyToDelete: number[] = [];
+      let fetchFailedCount = 0;
+
+      // Phase 1: Batch fetch full raw records for safe Undo backup
+      for (let i = 0; i < allIds.length; i += DELETE_BATCH_SIZE) {
+        const chunk = allIds.slice(i, i + DELETE_BATCH_SIZE);
         try {
-          // Fetch full raw DB record BEFORE deleting so undo restores every column (e.g., عدد, تليفون, user_id)
-          const rawDbRow = await fetchRawInvoiceById(row._id);
-          if (!rawDbRow) {
-            throw new Error("لم يتم العثور على السجل الكامل في قاعدة البيانات قبل الحذف");
+          const chunkMap = await fetchRawInvoicesByIds(chunk);
+          chunkMap.forEach((raw, id) => rawBackupMap.set(id, raw));
+          idsReadyToDelete.push(...chunk);
+        } catch (err: any) {
+          fetchFailedCount += chunk.length;
+          addUniqueError(
+            err?.message || "تعذر قراءة دفعة من البيانات من قاعدة البيانات قبل الحذف."
+          );
+        }
+
+        const processed = Math.min(total, i + chunk.length);
+        setDeleteProgress((prev) => ({
+          ...prev,
+          phase: "fetching",
+          processed,
+          failedCount: fetchFailedCount,
+          statusText: `جاري تجهيز البيانات الاحتياطية: ${processed.toLocaleString("en-US")} / ${total.toLocaleString("en-US")}`,
+          errors: [...errors],
+        }));
+      }
+
+      // Phase 2: Batch delete in Supabase using .select("id") to detect RLS/silent failures
+      const confirmedDeletedByBatch = new Set<number>();
+      let processedDelete = 0;
+
+      if (idsReadyToDelete.length > 0) {
+        setDeleteProgress((prev) => ({
+          ...prev,
+          phase: "deleting",
+          processed: 0,
+          statusText: "جاري تنفيذ الحذف على دفعات داخل قاعدة البيانات...",
+        }));
+
+        for (let i = 0; i < idsReadyToDelete.length; i += DELETE_BATCH_SIZE) {
+          const chunk = idsReadyToDelete.slice(i, i + DELETE_BATCH_SIZE);
+          try {
+            const deletedIds = await deleteInvoicesByIdsVerified(chunk);
+            deletedIds.forEach((id) => confirmedDeletedByBatch.add(id));
+          } catch (err: any) {
+            addUniqueError(
+              `خطأ أثناء حذف دفعة من قاعدة البيانات: ${err?.message || String(err)}`
+            );
           }
-          await deleteInvoiceById(row._id);
-          deletedEntries.push(
+
+          processedDelete = Math.min(idsReadyToDelete.length, i + chunk.length);
+          setDeleteProgress((prev) => ({
+            ...prev,
+            phase: "deleting",
+            processed: processedDelete,
+            deletedCount: confirmedDeletedByBatch.size,
+            statusText: `جاري الحذف من القاعدة: ${processedDelete.toLocaleString("en-US")} / ${idsReadyToDelete.length.toLocaleString("en-US")}`,
+            errors: [...errors],
+          }));
+        }
+      }
+
+      // Phase 3: Final direct DB verification so NO row is removed from UI unless truly gone
+      setDeleteProgress((prev) => ({
+        ...prev,
+        phase: "verifying",
+        statusText: "جاري التحقق النهائي من قاعدة البيانات للتأكد من اختفاء السجلات...",
+      }));
+
+      let verifiedDeletedIds = new Set<number>();
+      let verificationSucceeded = false;
+
+      try {
+        const stillExistingList = await verifyInvoicesStillExist(allIds);
+        const stillExistingSet = new Set<number>(stillExistingList);
+        verificationSucceeded = true;
+
+        for (const id of allIds) {
+          if (!stillExistingSet.has(id)) {
+            verifiedDeletedIds.add(id);
+          }
+        }
+
+        if (stillExistingSet.size > 0) {
+          const silentRlsBlocked =
+            stillExistingSet.size > 0 && errors.length === 0;
+          if (silentRlsBlocked) {
+            addUniqueError(
+              `لا تزال ${stillExistingSet.size.toLocaleString("en-US")} شحنة موجودة في قاعدة البيانات. قد تكون صلاحيات الحذف (RLS) تمنع حذفها أو تعذر إتمام العملية.`
+            );
+          } else {
+            addUniqueError(
+              `لا تزال ${stillExistingSet.size.toLocaleString("en-US")} شحنة موجودة في قاعدة البيانات بعد التحقق النهائي.`
+            );
+          }
+        }
+      } catch (err: any) {
+        verificationSucceeded = false;
+        addUniqueError(
+          err?.message || "تعذر الاتصال بقاعدة البيانات للتحقق من إتمام الحذف."
+        );
+      }
+
+      // Remove from table ONLY the IDs verified absent from Supabase
+      const remainingRows = verificationSucceeded
+        ? rowsToDelete.filter((r) => !verifiedDeletedIds.has(r._id))
+        : rowsToDelete;
+
+      if (verifiedDeletedIds.size > 0) {
+        const deletedEntries: ActionHistoryEntry[] = rowsToDelete
+          .filter((r) => verifiedDeletedIds.has(r._id))
+          .map((row) =>
             buildHistoryEntry({
               actionType: "delete",
               row,
@@ -3718,44 +4165,113 @@ export default function App() {
               colLabel: "حذف شحنة",
               oldVal: row.code || row.customerName || "",
               newVal: "محذوفة",
-              eventLabel: "حذف من الجدول",
+              eventLabel: "حذف مؤكد من قاعدة البيانات",
               deletedRow: { ...row },
-              deletedRawDbRow: rawDbRow,
-              deletedRowStyle: rowStyles[row._id] ? { ...rowStyles[row._id] } : undefined,
+              deletedRawDbRow: rawBackupMap.get(row._id),
+              deletedRowStyle: rowStyles[row._id]
+                ? { ...rowStyles[row._id] }
+                : undefined,
             })
           );
-        } catch (err: any) {
-          failedRows.push(row);
-          if (!firstErr) firstErr = err?.message || String(err);
-        }
-      }
 
-      if (deletedEntries.length > 0) {
-        const deletedIds = new Set(deletedEntries.map((e) => e.id));
+        setInvoices((prev) =>
+          prev.filter((r) => !verifiedDeletedIds.has(r._id))
+        );
+        setSelectedRowIds((prev) => {
+          const next = new Set(prev);
+          verifiedDeletedIds.forEach((id) => next.delete(id));
+          return next;
+        });
         setRowStyles((prev) => {
           const next = { ...prev };
-          deletedIds.forEach((id: number) => {
+          verifiedDeletedIds.forEach((id) => {
             delete next[id];
           });
           return next;
         });
         setHistory((prev) => [...prev, ...deletedEntries]);
+
+        if (activeCell && verifiedDeletedIds.has(activeCell.rowId)) {
+          setActiveCell(null);
+        }
+
+        // Refresh daily counts from Supabase so header counts match the database immediately
+        try {
+          const freshSummaries = await fetchDailySummaries();
+          setDailySummaries(freshSummaries);
+        } catch {
+          // Non-blocking summary refresh
+        }
       }
 
-      if (failedRows.length > 0) {
-        setInvoices((prev) =>
-          [...prev, ...failedRows].sort((a, b) => a._id - b._id)
-        );
-        showToast(
-          `فشل حذف ${failedRows.length} شحنة من القاعدة (تم إبقاؤها): ${firstErr}`
-        );
+      const hasErrors = !verificationSucceeded || remainingRows.length > 0 || errors.length > 0;
+
+      if (!hasErrors) {
+        setDeleteProgress({
+          isOpen: true,
+          phase: "success",
+          total,
+          processed: total,
+          deletedCount: verifiedDeletedIds.size,
+          failedCount: 0,
+          statusText: "تم التحقق الكامل من قاعدة البيانات: حُذفت جميع الشحنات بأمان.",
+          errors: [],
+          remainingRows: [],
+        });
       } else {
-        showToast(`تم حذف ${deletedEntries.length} شحنة من قاعدة البيانات بنجاح`);
+        setDeleteProgress({
+          isOpen: true,
+          phase: "error",
+          total,
+          processed: total,
+          deletedCount: verifiedDeletedIds.size,
+          failedCount: remainingRows.length,
+          statusText: "اكتمل الفحص مع وجود أخطاء أو شحنات لم تُحذف بعد.",
+          errors,
+          remainingRows,
+        });
       }
+    })();
+  };
 
-      if (activeCell && idsToDelete.has(activeCell.rowId)) {
-        setActiveCell(null);
-      }
+  const executeBulkDelete = async () => {
+    if (!canDeleteShipments) {
+      setIsDeleteConfirmOpen(false);
+      showToast("المدير فقط يمكنه حذف الشحنات.");
+      return;
+    }
+    if (selectedRowIds.size === 0) {
+      setIsDeleteConfirmOpen(false);
+      return;
+    }
+    if (!deletePassword.trim()) {
+      setDeletePasswordError("يرجى إدخال كلمة المرور لتأكيد الحذف.");
+      return;
+    }
+
+    setDeletePasswordError("");
+    setIsVerifyingDeletePassword(true);
+    try {
+      await verifyCurrentUserPassword(deletePassword);
+    } catch (err: any) {
+      setDeletePasswordError(
+        err?.message || "كلمة المرور غير صحيحة. لم يتم تنفيذ الحذف."
+      );
+      setIsVerifyingDeletePassword(false);
+      return;
+    } finally {
+      setIsVerifyingDeletePassword(false);
+    }
+
+    const idsToDelete = new Set<number>(Array.from(selectedRowIds) as number[]);
+    const rowsToDelete = invoices.filter((r) => idsToDelete.has(r._id));
+    setDeletePassword("");
+    setDeletePasswordError("");
+    setShowDeletePassword(false);
+    setIsDeleteConfirmOpen(false);
+
+    runWithSupervisor(() => {
+      runVerifiedBulkDelete(rowsToDelete);
     });
   };
 
@@ -3874,6 +4390,7 @@ export default function App() {
         filteredInvoices.map((r) => {
           const cleanRow: Record<string, any> = {};
           colConfigs.forEach((col) => {
+            if (col.key === "quickRep") return;
             cleanRow[col.label] = (r as any)[col.key] || "";
           });
           return cleanRow;
@@ -4113,6 +4630,7 @@ export default function App() {
     setBgColorFilter(null);
     setTextColorFilter(null);
     setActiveStatTab("all");
+    setPulsingStatCardKey(null);
     setCurrentPage(1);
   };
 
@@ -4556,96 +5074,124 @@ export default function App() {
 
   const renderCardByConfig = (card: StatCardConfig) => {
     const isSelected = activeStatTab === card.key;
-    const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-all duration-300 select-none flex flex-col justify-between h-[58px] shadow-[0_1px_2px_rgba(0,0,0,0.02)]";
+    const isInfoPulsing = pulsingStatCardKey === card.key;
+    const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-all duration-300 select-none flex flex-col justify-between h-[58px] shadow-xs cursor-pointer active:scale-95";
+    const pulseClass = (colorClass: string, active: boolean) =>
+      active ? `animate-stat-card-blink ${colorClass}` : "hover:-translate-y-0.5";
+
+    const handleFilterCardClick = (key: string) => {
+      if (activeStatTab === key) {
+        setActiveStatTab("all");
+        setPulsingStatCardKey(null);
+      } else {
+        setActiveStatTab(key);
+        setPulsingStatCardKey(null);
+      }
+    };
+
+    const handleInfoCardClick = (key: string) => {
+      setPulsingStatCardKey((prev) => (prev === key ? null : key));
+    };
 
     switch (card.key) {
-      case "total":
+      case "total": {
+        const isTotalActive = activeStatTab === "all";
+        const isTotalPulsing = pulsingStatCardKey === "total" && isTotalActive;
         return (
-          <div 
+          <div
             key="total"
-            onClick={() => setActiveStatTab("all")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              activeStatTab === "all" 
-                ? "bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-blue-300 dark:hover:border-blue-850 hover:-translate-y-0.5"
+            onClick={() => {
+              setActiveStatTab("all");
+              setPulsingStatCardKey((prev) => (prev === "total" ? null : "total"));
+            }}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-blue", isTotalPulsing)} ${
+              isTotalActive
+                ? "bg-gradient-to-br from-blue-600 to-blue-700 text-white border-blue-500 shadow-md shadow-blue-500/25"
+                : "bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200 hover:bg-blue-100/90 dark:hover:bg-blue-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="إجمالي الشحنات">إجمالي الشحنات</span>
-              <FileSpreadsheet className={`w-4 h-4 shrink-0 opacity-90 ${activeStatTab === "all" ? "text-white" : "text-blue-500 dark:text-blue-400"}`} />
+              <FileSpreadsheet className={`w-4 h-4 shrink-0 opacity-90 ${isTotalActive ? "text-white" : "text-blue-600 dark:text-blue-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${activeStatTab === "all" ? "text-white" : "text-slate-950 dark:text-white"}`}>{invoiceStatistics.total}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isTotalActive ? "text-white" : "text-blue-950 dark:text-blue-100"}`}>{invoiceStatistics.total}</p>
           </div>
         );
+      }
 
       case "filtered":
         return (
-          <div 
+          <div
             key="filtered"
-            className={`${baseCardClass} bg-amber-50/30 dark:bg-amber-950/10 border-amber-200/40 dark:border-amber-900/30 text-amber-900 dark:text-amber-300`}
+            onClick={() => handleInfoCardClick("filtered")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المطابق للبحث">المطابق للبحث</span>
-              <Search className="w-4 h-4 text-amber-500 dark:text-amber-400 opacity-90 shrink-0" />
+              <Search className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
-            <p className="text-[14.5px] font-black tracking-tight leading-none text-amber-650 dark:text-amber-400">{filteredInvoices.length}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isInfoPulsing ? "text-white" : "text-amber-950 dark:text-amber-100"}`}>{filteredInvoices.length}</p>
           </div>
         );
 
       case "withRep":
         return (
-          <div 
+          <div
             key="withRep"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "withRep")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-teal-600 text-white border-teal-600 shadow-md shadow-teal-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-teal-300 dark:hover:border-teal-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("withRep")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-teal", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-teal-600 to-teal-700 text-white border-teal-400 shadow-md shadow-teal-500/30"
+                : "bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200 hover:bg-teal-100/90 dark:hover:bg-teal-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بمندوب">بمندوب</span>
-              <UserCheck className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-teal-500 dark:text-teal-400"}`} />
+              <UserCheck className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-teal-600 dark:text-teal-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.withRep}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-teal-950 dark:text-teal-100"}`}>{scopedStatCardsStats.withRep}</p>
           </div>
         );
 
       case "withoutRep":
         return (
-          <div 
+          <div
             key="withoutRep"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "withoutRep")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-orange-600 text-white border-orange-600 shadow-md shadow-orange-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-orange-300 dark:hover:border-orange-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("withoutRep")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-orange", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-400 shadow-md shadow-orange-500/30"
+                : "bg-orange-50/90 dark:bg-orange-950/45 border-orange-200 dark:border-orange-800/80 text-orange-900 dark:text-orange-200 hover:bg-orange-100/90 dark:hover:bg-orange-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون مندوب">بدون مندوب</span>
-              <UserMinus className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-500 dark:text-orange-400"}`} />
+              <UserMinus className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-600 dark:text-orange-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.withoutRep}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-orange-950 dark:text-orange-100"}`}>{scopedStatCardsStats.withoutRep}</p>
           </div>
         );
 
       case "amount":
         return (
-          <div 
+          <div
             key="amount"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "amount")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-indigo-300 dark:hover:border-indigo-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("amount")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
+                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المبلغ الإجمالي">المبلغ الإجمالي</span>
-              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-500 dark:text-indigo-400"}`} />
+              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`} title={formatCurrency(scopedStatCardsStats.totalAmountVal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(scopedStatCardsStats.totalAmountVal)}>
               {formatCurrency(scopedStatCardsStats.totalAmountVal)}
             </p>
           </div>
@@ -4653,206 +5199,210 @@ export default function App() {
 
       case "duplicate":
         return (
-          <div 
+          <div
             key="duplicate"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "duplicate")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-rose-300 dark:hover:border-rose-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("duplicate")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-rose", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                : "bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/80 text-rose-900 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مكرر">مكرر</span>
-              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-500 dark:text-rose-400"}`} />
+              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.totalDuplicate}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.totalDuplicate}</p>
           </div>
         );
 
       case "withoutPhone":
         return (
-          <div 
+          <div
             key="withoutPhone"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "withoutPhone")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-red-600 text-white border-red-600 shadow-md shadow-red-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-red-300 dark:hover:border-red-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("withoutPhone")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-red", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-red-600 to-red-700 text-white border-red-400 shadow-md shadow-red-500/30"
+                : "bg-red-50/90 dark:bg-red-950/45 border-red-200 dark:border-red-800/80 text-red-900 dark:text-red-200 hover:bg-red-100/90 dark:hover:bg-red-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون هاتف">بدون هاتف</span>
-              <PhoneOff className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-red-500 dark:text-red-400"}`} />
+              <PhoneOff className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-red-600 dark:text-red-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.withoutPhone}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-red-950 dark:text-red-100"}`}>{scopedStatCardsStats.withoutPhone}</p>
           </div>
         );
 
       case "withoutAmount":
         return (
-          <div 
+          <div
             key="withoutAmount"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "withoutAmount")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-slate-700 text-white border-slate-700 shadow-md shadow-slate-600/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-slate-300 dark:hover:border-slate-700 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("withoutAmount")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-slate", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-slate-600 to-slate-700 text-white border-slate-400 shadow-md shadow-slate-500/30"
+                : "bg-slate-100/95 dark:bg-slate-800/75 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-800"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون مبلغ">بدون مبلغ</span>
-              <AlertCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-slate-500 dark:text-slate-400"}`} />
+              <AlertCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-slate-600 dark:text-slate-300"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.withoutAmount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-900 dark:text-white"}`}>{scopedStatCardsStats.withoutAmount}</p>
           </div>
         );
 
       case "duplicateCode":
         return (
-          <div 
+          <div
             key="duplicateCode"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "duplicateCode")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              scopedStatCardsStats.duplicateCodeCount > 0 ? "animate-flash-rose" : ""
-            } ${
-              isSelected 
-                ? "bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-500/25" 
+            onClick={() => handleFilterCardClick("duplicateCode")}
+            className={`${baseCardClass} ${
+              isSelected
+                ? "animate-stat-card-blink stat-pulse-rose"
                 : scopedStatCardsStats.duplicateCodeCount > 0
-                ? "bg-rose-50/80 dark:bg-rose-950/35 border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200"
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-rose-300 dark:hover:border-rose-800 hover:-translate-y-0.5"
+                ? "animate-flash-rose"
+                : "hover:-translate-y-0.5"
+            } ${
+              isSelected
+                ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                : scopedStatCardsStats.duplicateCodeCount > 0
+                ? "bg-rose-100/90 dark:bg-rose-950/60 border-rose-400 dark:border-rose-700 text-rose-900 dark:text-rose-200"
+                : "bg-rose-50/75 dark:bg-rose-950/35 border-rose-200 dark:border-rose-900/70 text-rose-800 dark:text-rose-200 hover:bg-rose-100/85 dark:hover:bg-rose-900/50"
             }`}
             title="عرض الشحنات التي لها نفس الكود داخل نفس اليومية"
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="كود مكرر">كود مكرر</span>
-              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-500 dark:text-rose-400"}`} />
+              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : scopedStatCardsStats.duplicateCodeCount > 0 ? "text-rose-700 dark:text-rose-300" : "text-slate-950 dark:text-white"}`}>{scopedStatCardsStats.duplicateCodeCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : scopedStatCardsStats.duplicateCodeCount > 0 ? "text-rose-800 dark:text-rose-200" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.duplicateCodeCount}</p>
           </div>
         );
 
       case "pendingDelivery":
         return (
-          <div 
+          <div
             key="pendingDelivery"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "pendingDelivery")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-indigo-300 dark:hover:border-indigo-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("pendingDelivery")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
+                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <div className="flex items-center gap-1.5 truncate">
-                <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0 animate-pulse" />
+                <span className={`w-2 h-2 rounded-full shrink-0 animate-pulse ${isSelected ? "bg-white" : "bg-indigo-500"}`} />
                 <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="قيد التوصيل">قيد التوصيل</span>
               </div>
-              <Clock className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-500 dark:text-indigo-400"}`} />
+              <Clock className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.pendingDeliveryCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`}>{filteredDeliveryStats.pendingDeliveryCount}</p>
           </div>
         );
 
       case "done":
         return (
-          <div 
+          <div
             key="done"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "done")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-emerald-300 dark:hover:border-emerald-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("done")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-emerald", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-emerald-600 to-emerald-700 text-white border-emerald-400 shadow-md shadow-emerald-500/30"
+                : "bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="تم">تم</span>
-              <CheckCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-emerald-500 dark:text-emerald-400"}`} />
+              <CheckCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-emerald-600 dark:text-emerald-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.doneCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`}>{filteredDeliveryStats.doneCount}</p>
           </div>
         );
 
       case "adjusted":
         return (
-          <div 
+          <div
             key="adjusted"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "adjusted")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-amber-300 dark:hover:border-amber-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("adjusted")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="تعديل سعر">تعديل سعر</span>
-              <TrendingUp className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-amber-500 dark:text-amber-400"}`} />
+              <TrendingUp className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.adjustedCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-amber-950 dark:text-amber-100"}`}>{filteredDeliveryStats.adjustedCount}</p>
           </div>
         );
 
       case "shipping":
         return (
-          <div 
+          <div
             key="shipping"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "shipping")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-cyan-600 text-white border-cyan-600 shadow-md shadow-cyan-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-cyan-300 dark:hover:border-cyan-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("shipping")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-cyan", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-cyan-600 to-cyan-700 text-white border-cyan-400 shadow-md shadow-cyan-500/30"
+                : "bg-cyan-50/90 dark:bg-cyan-950/45 border-cyan-200 dark:border-cyan-800/80 text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100/90 dark:hover:bg-cyan-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate pr-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider truncate block" title="شحن">شحن</span>
                 {!isSelected && (
-                  <span className="text-[8.5px] block truncate leading-none mt-0.5 font-bold text-cyan-600 dark:text-cyan-400 tabular-nums">
+                  <span className="text-[8.5px] block truncate leading-none mt-0.5 font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
                     {formatCurrency(filteredDeliveryStats.shippingTotalMoney)}
                   </span>
                 )}
               </div>
-              <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-cyan-555 dark:text-cyan-400"}`} />
+              <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-cyan-600 dark:text-cyan-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.shippingCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-cyan-950 dark:text-cyan-100"}`}>{filteredDeliveryStats.shippingCount}</p>
           </div>
         );
 
       case "deferred":
         return (
-          <div 
+          <div
             key="deferred"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "deferred")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-purple-300 dark:hover:border-purple-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("deferred")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-purple", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-purple-600 to-purple-700 text-white border-purple-400 shadow-md shadow-purple-500/30"
+                : "bg-purple-50/90 dark:bg-purple-950/45 border-purple-200 dark:border-purple-800/80 text-purple-900 dark:text-purple-200 hover:bg-purple-100/90 dark:hover:bg-purple-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مؤجل">مؤجل</span>
-              <CalendarCheck2 className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-purple-500 dark:text-purple-400"}`} />
+              <CalendarCheck2 className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-purple-600 dark:text-purple-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.deferredCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-purple-950 dark:text-purple-100"}`}>{filteredDeliveryStats.deferredCount}</p>
           </div>
         );
 
       case "cancel":
         return (
-          <div 
+          <div
             key="cancel"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "cancel")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
-              isSelected 
-                ? "bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-500/20" 
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-red-300 dark:hover:border-red-850 hover:-translate-y-0.5"
+            onClick={() => handleFilterCardClick("cancel")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-rose", isSelected)} ${
+              isSelected
+                ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                : "bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/80 text-rose-900 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الغاء">الغاء</span>
-              <XCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-red-500 dark:text-red-400"}`} />
+              <XCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.cancelCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-rose-950 dark:text-rose-100"}`}>{filteredDeliveryStats.cancelCount}</p>
           </div>
         );
 
@@ -4860,19 +5410,19 @@ export default function App() {
         return (
           <div
             key="majash"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "majash")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
+            onClick={() => handleFilterCardClick("majash")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-orange", isSelected)} ${
               isSelected
-                ? "bg-orange-600 text-white border-orange-600 shadow-md shadow-orange-500/20"
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-orange-300 dark:hover:border-orange-800 hover:-translate-y-0.5"
+                ? "bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-400 shadow-md shadow-orange-500/30"
+                : "bg-orange-50/90 dark:bg-orange-950/45 border-orange-200 dark:border-orange-800/80 text-orange-900 dark:text-orange-200 hover:bg-orange-100/90 dark:hover:bg-orange-900/55"
             }`}
             title="عرض شحنات مجاش"
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مجاش">مجاش</span>
-              <UserX className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-500 dark:text-orange-400"}`} />
+              <UserX className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-600 dark:text-orange-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.majashCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-orange-950 dark:text-orange-100"}`}>{filteredDeliveryStats.majashCount}</p>
           </div>
         );
 
@@ -4880,33 +5430,38 @@ export default function App() {
         return (
           <div
             key="pendingHold"
-            onClick={() => setActiveStatTab(isSelected ? "all" : "pendingHold")}
-            className={`${baseCardClass} cursor-pointer active:scale-95 ${
+            onClick={() => handleFilterCardClick("pendingHold")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-yellow", isSelected)} ${
               isSelected
-                ? "bg-yellow-500 text-white border-yellow-500 shadow-md shadow-yellow-500/20"
-                : "bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800/65 text-slate-700 dark:text-slate-300 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 hover:border-yellow-300 dark:hover:border-yellow-700 hover:-translate-y-0.5"
+                ? "bg-gradient-to-br from-yellow-500 to-yellow-600 text-white border-yellow-400 shadow-md shadow-yellow-500/30"
+                : "bg-yellow-50/95 dark:bg-yellow-950/45 border-yellow-200 dark:border-yellow-800/80 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-100/90 dark:hover:bg-yellow-900/55"
             }`}
             title="عرض الشحنات المعلقة"
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="معلق">معلق</span>
-              <PauseCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-yellow-500 dark:text-yellow-400"}`} />
+              <PauseCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-yellow-600 dark:text-yellow-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-slate-950 dark:text-white"}`}>{filteredDeliveryStats.pendingHoldCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-yellow-950 dark:text-yellow-100"}`}>{filteredDeliveryStats.pendingHoldCount}</p>
           </div>
         );
 
       case "paid":
         return (
-          <div 
+          <div
             key="paid"
-            className={`${baseCardClass} bg-emerald-50/30 dark:bg-emerald-950/10 border-emerald-200/40 dark:border-emerald-900/30 text-emerald-900 dark:text-emerald-300`}
+            onClick={() => handleInfoCardClick("paid")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-emerald", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-emerald-600 to-emerald-700 text-white border-emerald-400 shadow-md shadow-emerald-500/30"
+                : "bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المدفوع">المدفوع</span>
-              <DollarSign className="w-4 h-4 text-emerald-500 dark:text-emerald-400 opacity-90 shrink-0" />
+              <DollarSign className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-emerald-600 dark:text-emerald-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-emerald-650 dark:text-emerald-400" title={formatCurrency(visibleStats.paidTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`} title={formatCurrency(visibleStats.paidTotal)}>
               {formatCurrency(visibleStats.paidTotal)}
             </p>
           </div>
@@ -4914,18 +5469,23 @@ export default function App() {
 
       case "repCommission":
         return (
-          <div 
+          <div
             key="repCommission"
-            className={`${baseCardClass} bg-slate-50 dark:bg-slate-900 border-slate-250 dark:border-slate-800 text-slate-800 dark:text-slate-200`}
+            onClick={() => handleInfoCardClick("repCommission")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-violet", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-violet-600 to-violet-700 text-white border-violet-400 shadow-md shadow-violet-500/30"
+                : "bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/80 text-violet-900 dark:text-violet-200 hover:bg-violet-100/90 dark:hover:bg-violet-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate">
                 <span className="text-[10px] font-bold uppercase tracking-wider truncate block" title="عمولة المندوب">عمولة المندوب</span>
-                <span className="text-[8.5px] text-slate-400 dark:text-slate-500 block truncate leading-none">المناديب: {visibleStats.visibleRepsCount}</span>
+                <span className={`text-[8.5px] block truncate leading-none ${isInfoPulsing ? "text-violet-100" : "text-violet-600/80 dark:text-violet-300/80"}`}>المناديب: {visibleStats.visibleRepsCount}</span>
               </div>
-              <HelpCircle className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 opacity-90" />
+              <HelpCircle className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-violet-600 dark:text-violet-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-slate-700 dark:text-slate-300" title={formatCurrency(visibleStats.repCommissionTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-violet-950 dark:text-violet-100"}`} title={formatCurrency(visibleStats.repCommissionTotal)}>
               {formatCurrency(visibleStats.repCommissionTotal)}
             </p>
           </div>
@@ -4933,15 +5493,20 @@ export default function App() {
 
       case "afterCommission":
         return (
-          <div 
+          <div
             key="afterCommission"
-            className={`${baseCardClass} bg-sky-50/30 dark:bg-sky-950/10 border-sky-200/45 dark:border-sky-900/30 text-sky-900 dark:text-sky-200`}
+            onClick={() => handleInfoCardClick("afterCommission")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-sky", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-sky-600 to-sky-700 text-white border-sky-400 shadow-md shadow-sky-500/30"
+                : "bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/80 text-sky-900 dark:text-sky-200 hover:bg-sky-100/90 dark:hover:bg-sky-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بعد خصم العمولة">بعد خصم العمولة</span>
-              <Coins className="w-4 h-4 text-sky-500 dark:text-sky-400 opacity-90 shrink-0" />
+              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-sky-600 dark:text-sky-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-sky-700 dark:text-sky-300 tabular-nums" title={formatCurrency(visibleStats.afterCommissionTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-sky-950 dark:text-sky-100"}`} title={formatCurrency(visibleStats.afterCommissionTotal)}>
               {formatCurrency(visibleStats.afterCommissionTotal)}
             </p>
           </div>
@@ -4949,15 +5514,20 @@ export default function App() {
 
       case "tawreed":
         return (
-          <div 
+          <div
             key="tawreed"
-            className={`${baseCardClass} bg-amber-50/30 dark:bg-amber-950/10 border-amber-200/45 dark:border-amber-900/30 text-amber-905 dark:text-amber-100`}
+            onClick={() => handleInfoCardClick("tawreed")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="التوريد">التوريد</span>
-              <ArrowDownToLine className="w-4 h-4 text-amber-500 dark:text-amber-450 opacity-90 shrink-0" />
+              <ArrowDownToLine className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-amber-650 dark:text-amber-400 tabular-nums" title={formatCurrency(visibleStats.tawreedTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-amber-950 dark:text-amber-100"}`} title={formatCurrency(visibleStats.tawreedTotal)}>
               {formatCurrency(visibleStats.tawreedTotal)}
             </p>
           </div>
@@ -4965,15 +5535,20 @@ export default function App() {
 
       case "amountCol":
         return (
-          <div 
+          <div
             key="amountCol"
-            className={`${baseCardClass} bg-blue-50/30 dark:bg-blue-950/10 border-blue-200/45 dark:border-blue-900/30 text-blue-900 dark:text-blue-200`}
+            onClick={() => handleInfoCardClick("amountCol")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-blue", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-blue-600 to-blue-700 text-white border-blue-400 shadow-md shadow-blue-500/30"
+                : "bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200 hover:bg-blue-100/90 dark:hover:bg-blue-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المبلغ">المبلغ</span>
-              <Banknote className="w-4 h-4 text-blue-500 dark:text-blue-400 opacity-90 shrink-0" />
+              <Banknote className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-blue-600 dark:text-blue-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-blue-700 dark:text-blue-300 tabular-nums" title={formatCurrency(visibleStats.amountColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-blue-950 dark:text-blue-100"}`} title={formatCurrency(visibleStats.amountColTotal)}>
               {formatCurrency(visibleStats.amountColTotal)}
             </p>
           </div>
@@ -4981,15 +5556,20 @@ export default function App() {
 
       case "shippingTotal":
         return (
-          <div 
+          <div
             key="shippingTotal"
-            className={`${baseCardClass} bg-teal-50/30 dark:bg-teal-950/10 border-teal-200/40 dark:border-teal-900/30 text-teal-900 dark:text-teal-300`}
+            onClick={() => handleInfoCardClick("shippingTotal")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-teal", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-teal-600 to-teal-700 text-white border-teal-400 shadow-md shadow-teal-500/30"
+                : "bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200 hover:bg-teal-100/90 dark:hover:bg-teal-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الشحن">الشحن</span>
-              <Truck className="w-4 h-4 text-teal-500 dark:text-teal-400 opacity-90 shrink-0" />
+              <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-teal-600 dark:text-teal-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-teal-600 dark:text-teal-400 tabular-nums" title={formatCurrency(visibleStats.shippingColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-teal-950 dark:text-teal-100"}`} title={formatCurrency(visibleStats.shippingColTotal)}>
               {formatCurrency(visibleStats.shippingColTotal)}
             </p>
           </div>
@@ -4997,15 +5577,20 @@ export default function App() {
 
       case "net":
         return (
-          <div 
+          <div
             key="net"
-            className={`${baseCardClass} bg-indigo-50/30 dark:bg-indigo-950/10 border-indigo-200/40 dark:border-indigo-900/30 text-indigo-900 dark:text-indigo-300`}
+            onClick={() => handleInfoCardClick("net")}
+            className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isInfoPulsing)} ${
+              isInfoPulsing
+                ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
+                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الصافي">الصافي</span>
-              <Scale className="w-4 h-4 text-indigo-500 dark:text-indigo-400 opacity-90 shrink-0" />
+              <Scale className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none text-indigo-700 dark:text-indigo-350 tabular-nums" title={formatCurrency(visibleStats.netColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(visibleStats.netColTotal)}>
               {formatCurrency(visibleStats.netColTotal)}
             </p>
           </div>
@@ -5065,6 +5650,29 @@ export default function App() {
             >
               <Package className="w-3.5 h-3.5 shrink-0" />
               <span>تسكين الشحنات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePage("history")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activePage === "history"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700"
+              }`}
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span>سجل التغييرات</span>
+              {history.length > 0 && (
+                <span
+                  className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center font-mono tabular-nums ${
+                    activePage === "history"
+                      ? "bg-white/25 text-white"
+                      : "bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300"
+                  }`}
+                >
+                  {history.length > 99 ? "99+" : history.length.toLocaleString("en-US")}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -5182,6 +5790,120 @@ export default function App() {
 
                   <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
+                  <div ref={toolbarColorPickerRef} className="flex items-center gap-1 shrink-0">
+                    {/* لون تعبئة الخلية */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenColorPicker(null);
+                          setOpenToolbarColorPicker(openToolbarColorPicker === "bg" ? null : "bg");
+                        }}
+                        className={`p-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                          openToolbarColorPicker === "bg"
+                            ? "bg-amber-50 border-amber-400 text-amber-700 dark:bg-amber-950/50 dark:border-amber-600 dark:text-amber-300"
+                            : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
+                        }`}
+                        title="تغيير لون تعبئة الصف/الخلايا المحددة"
+                        aria-label="تغيير لون الخلية"
+                      >
+                        <PaintBucket className="w-3.5 h-3.5" />
+                      </button>
+                      {openToolbarColorPicker === "bg" && (
+                        <div className="absolute top-full mt-2 left-0 p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 w-48">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">لون تعبئة الخلية</span>
+                            <button
+                              type="button"
+                              onClick={() => applyStyleToSelectedRows({ bg: null })}
+                              className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                              title="إزالة اللون"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-6 gap-1.5 mb-2">
+                            {fillSwatches.map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() => applyStyleToSelectedRows({ bg: hex })}
+                                className="w-6 h-6 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
+                                style={{ backgroundColor: hex }}
+                                title={hex}
+                              />
+                            ))}
+                          </div>
+                          <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                            <span>لون مخصص</span>
+                            <input
+                              type="color"
+                              defaultValue="#fef9c3"
+                              onChange={(e) => applyStyleToSelectedRows({ bg: e.target.value })}
+                              className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* لون الخط */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenColorPicker(null);
+                          setOpenToolbarColorPicker(openToolbarColorPicker === "text" ? null : "text");
+                        }}
+                        className={`p-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                          openToolbarColorPicker === "text"
+                            ? "bg-blue-50 border-blue-400 text-blue-700 dark:bg-blue-950/50 dark:border-blue-600 dark:text-blue-300"
+                            : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
+                        }`}
+                        title="تغيير لون الخط للصفوف المحددة"
+                        aria-label="تغيير لون الخط"
+                      >
+                        <Type className="w-3.5 h-3.5" />
+                      </button>
+                      {openToolbarColorPicker === "text" && (
+                        <div className="absolute top-full mt-2 left-0 p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 w-48">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">لون الخط</span>
+                            <button
+                              type="button"
+                              onClick={() => applyStyleToSelectedRows({ color: null })}
+                              className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                              title="استعادة لون الخط"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-7 gap-1 mb-2">
+                            {textSwatches.map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() => applyStyleToSelectedRows({ color: hex })}
+                                className="w-5 h-5 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
+                                style={{ backgroundColor: hex }}
+                                title={hex}
+                              />
+                            ))}
+                          </div>
+                          <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                            <span>لون مخصص</span>
+                            <input
+                              type="color"
+                              defaultValue="#dc2626"
+                              onChange={(e) => applyStyleToSelectedRows({ color: e.target.value })}
+                              className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setIsStatCardsModalOpen(true)}
@@ -5190,21 +5912,6 @@ export default function App() {
                     aria-label="خيارات ترتيب وعرض كروت الإحصائيات"
                   >
                     <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsHistoryModalOpen(true)}
-                    className="relative p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                    title="عرض سجل التغييرات"
-                    aria-label="عرض سجل التغييرات"
-                  >
-                    <History className="w-4 h-4" />
-                    {history.length > 0 && (
-                      <span className="absolute -top-1 -left-1 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center font-mono">
-                        {history.length > 99 ? "99+" : history.length}
-                      </span>
-                    )}
                   </button>
 
                   <button
@@ -5246,6 +5953,39 @@ export default function App() {
 
       {activePage === "accounts" && authUser ? (
         <AccountsPage currentUser={authUser} onShowToast={showToast} />
+      ) : activePage === "history" ? (
+        <HistoryPage
+          history={history}
+          availableDailies={Array.from(
+            new Set([
+              ...dailySummaries.active.map((d) => d.daily.trim()),
+              ...dailySummaries.archived.map((d) => d.daily.trim()),
+              ...invoices.map((inv) => (inv.daily || "").trim()),
+            ].filter(Boolean))
+          )}
+          invoiceMetaById={
+            new Map(
+              invoices.map((inv) => [
+                inv._id,
+                { sender: (inv.sender || "").trim(), code: (inv.code || "").trim() },
+              ])
+            )
+          }
+          canDelete={canDeleteShipments}
+          onRevertEntry={revertHistoryEntry}
+          onRevertEntries={revertHistoryEntries}
+          onDeleteEntries={(entryIds) => {
+            if (!canDeleteShipments) {
+              showToast("المدير فقط يمكنه حذف سجل التغييرات.");
+              return;
+            }
+            const idSet = new Set(entryIds);
+            setHistory((prev) => prev.filter((item) => !idSet.has(item.entryId)));
+            showToast(
+              `تم حذف ${entryIds.length.toLocaleString("en-US")} سجل من سجل التغييرات`
+            );
+          }}
+        />
       ) : (
       <>
       {/* Main Stats KPIs Panel (Core 8 cards always pinned; delivery & financial frame collapsible) */}
@@ -5446,16 +6186,6 @@ export default function App() {
 
               {invoices.length > 0 && (
                 <>
-                  <button
-                    onClick={handleRefresh}
-                    disabled={isDataLoading || isSummariesLoading}
-                    className="w-full py-2 px-3 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer"
-                    title="تحديث البيانات من قاعدة البيانات"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
-                    <span>تحديث من القاعدة</span>
-                  </button>
-
                   <div className="grid grid-cols-2 gap-2 mt-1">
                     <div className="col-span-2 relative">
                       <button
@@ -5748,17 +6478,6 @@ export default function App() {
 
               {invoices.length > 0 && (
                 <>
-                  <button
-                    type="button"
-                    onClick={handleRefresh}
-                    disabled={isDataLoading || isSummariesLoading}
-                    className="px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                    title="تحديث البيانات من قاعدة البيانات"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? "animate-spin" : ""}`} />
-                    <span>تحديث</span>
-                  </button>
-
                   <div className="relative shrink-0">
                     <button
                       type="button"
@@ -6035,7 +6754,7 @@ export default function App() {
               {filteredInvoices.length > 0 && (
               <div className="px-6 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 bg-slate-50/40 dark:bg-slate-900/40 z-20 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                  {`عرض الفواتير ${Math.min(filteredInvoices.length, (currentPage - 1) * rowsPerPage + 1).toLocaleString()} - ${Math.min(filteredInvoices.length, currentPage * rowsPerPage).toLocaleString()} من أصل ${filteredInvoices.length.toLocaleString()} مطابق`}
+                  {`عرض الفواتير ${Math.min(filteredInvoices.length, (currentPage - 1) * rowsPerPage + 1).toLocaleString("en-US")} - ${Math.min(filteredInvoices.length, currentPage * rowsPerPage).toLocaleString("en-US")} من أصل ${filteredInvoices.length.toLocaleString("en-US")} مطابق`}
                 </div>
 
                 {/* Numeric Pagination (always includes first & last page numbers) */}
@@ -6171,52 +6890,53 @@ export default function App() {
                         className="w-5 h-5 rounded-md accent-white cursor-pointer align-middle"
                       />
                     </th>
-                    <th 
-                      className="relative px-2 py-1 text-center bg-emerald-600 dark:bg-emerald-700 border-b border-emerald-500/60 dark:border-emerald-600/60"
-                      style={{ width: "var(--col-quick-rep-width)" }}
-                    >
-                      <input
-                        type="text"
-                        placeholder="تعيين سريع"
-                        value={quickRepName}
-                        onChange={(e) => setQuickRepName(e.target.value)}
-                        className="w-full text-center text-xs font-bold text-slate-800 bg-white/95 dark:bg-slate-900 border border-emerald-300/60 dark:border-emerald-500/40 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-white/60 placeholder-slate-400 dark:text-white"
-                        title="اكتب اسم المندوب هنا لتعيينه سريعاً"
-                      />
-                      {/* Column resizer strip */}
-                      <div
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          const startX = e.pageX;
-                          const startWidth = quickRepColWidth;
-                          
-                          let lastWidth = startWidth;
-                          
-                          const handleMouseMove = (moveEvent: MouseEvent) => {
-                            const diff = startX - moveEvent.pageX;
-                            const newWidth = Math.max(80, startWidth + diff);
-                            lastWidth = newWidth;
-                            if (tableContainerRef.current) {
-                              tableContainerRef.current.style.setProperty("--col-quick-rep-width", `${newWidth}px`);
-                            }
-                          };
-                          
-                          const handleMouseUp = () => {
-                            setQuickRepColWidth(lastWidth);
-                            window.removeEventListener("mousemove", handleMouseMove);
-                            window.removeEventListener("mouseup", handleMouseUp);
-                          };
-                          
-                          window.addEventListener("mousemove", handleMouseMove);
-                          window.addEventListener("mouseup", handleMouseUp);
-                        }}
-                        className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-blue-400 select-none z-10"
-                      />
-                    </th>
 
-                    {/* Standard mapped Excel Columns */}
+                    {/* Standard mapped Excel Columns & Quick Rep action column */}
                     {colConfigs.map((col) => {
                       if (!col.visible) return null;
+                      if (col.key === "quickRep") {
+                        return (
+                          <th
+                            key="quickRep"
+                            className="relative px-2 py-1 text-center bg-emerald-600 dark:bg-emerald-700 border-b border-emerald-500/60 dark:border-emerald-600/60"
+                            style={{ width: "var(--col-quick-rep-width)" }}
+                          >
+                            <input
+                              type="text"
+                              placeholder="تعيين سريع"
+                              value={quickRepName}
+                              onChange={(e) => setQuickRepName(e.target.value)}
+                              className="w-full text-center text-xs font-bold text-slate-800 bg-white/95 dark:bg-slate-900 border border-emerald-300/60 dark:border-emerald-500/40 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-white/60 placeholder-slate-400 dark:text-white"
+                              title="اكتب اسم المندوب هنا لتعيينه سريعاً"
+                            />
+                            {/* Column resizer strip */}
+                            <div
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                const startX = e.pageX;
+                                const startWidth = quickRepColWidth;
+                                let lastWidth = startWidth;
+                                const handleMouseMove = (moveEvent: MouseEvent) => {
+                                  const diff = startX - moveEvent.pageX;
+                                  const newWidth = Math.max(80, startWidth + diff);
+                                  lastWidth = newWidth;
+                                  if (tableContainerRef.current) {
+                                    tableContainerRef.current.style.setProperty("--col-quick-rep-width", `${newWidth}px`);
+                                  }
+                                };
+                                const handleMouseUp = () => {
+                                  setQuickRepColWidth(lastWidth);
+                                  window.removeEventListener("mousemove", handleMouseMove);
+                                  window.removeEventListener("mouseup", handleMouseUp);
+                                };
+                                window.addEventListener("mousemove", handleMouseMove);
+                                window.addEventListener("mouseup", handleMouseUp);
+                              }}
+                              className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-blue-400 select-none z-10"
+                            />
+                          </th>
+                        );
+                      }
                       const isSortedThisCol = sortConfig?.colKey === col.key;
                       const isColFiltered = filteredColumnKeys.has(col.key);
                       const hasFilterApplied =
@@ -6663,31 +7383,34 @@ export default function App() {
                         />
                       </td>
 
-                      {/* Rep distribution action button */}
-                      <td 
-                        className="p-2 text-center align-middle bg-white dark:bg-slate-950"
-                        style={{
-                          width: "var(--col-quick-rep-width)",
-                          ...(rStyle?.bg ? { backgroundColor: rStyle.bg } : {}),
-                        }}
-                      >
-                        <button
-                          onClick={() => fastAssignRepToRow(row._id)}
-                          className={`px-2.5 py-1 text-[10px] font-bold rounded-lg cursor-pointer truncate inline-block text-center align-middle transition-all ${
-                            quickRepName.trim() 
-                              ? "bg-orange-600 hover:bg-orange-500 text-white shadow shadow-orange-500/10 hover:scale-105 active:scale-95" 
-                              : "text-slate-450 dark:text-slate-600 bg-transparent cursor-default"
-                          }`}
-                          style={{ maxWidth: "calc(var(--col-quick-rep-width) - 15px)" }}
-                          title={quickRepName.trim() ? `توزيع هذه الفاتورة سريعاً على المندوب: ${quickRepName}` : "برجاء كتابة اسم المندوب في شريط التوزيع السريع أولاً"}
-                        >
-                          {quickRepName.trim() ? quickRepName : ""}
-                        </button>
-                      </td>
-
-                      {/* Values */}
+                      {/* Values & Quick Rep action column */}
                       {colConfigs.map((col) => {
                         if (!col.visible) return null;
+                        if (col.key === "quickRep") {
+                          return (
+                            <td
+                              key="quickRep"
+                              className="p-2 text-center align-middle bg-white dark:bg-slate-950"
+                              style={{
+                                width: "var(--col-quick-rep-width)",
+                                ...(rStyle?.bg ? { backgroundColor: rStyle.bg } : {}),
+                              }}
+                            >
+                              <button
+                                onClick={() => fastAssignRepToRow(row._id)}
+                                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg cursor-pointer truncate inline-block text-center align-middle transition-all ${
+                                  quickRepName.trim()
+                                    ? "bg-orange-600 hover:bg-orange-500 text-white shadow shadow-orange-500/10 hover:scale-105 active:scale-95"
+                                    : "text-slate-450 dark:text-slate-600 bg-transparent cursor-default"
+                                }`}
+                                style={{ maxWidth: "calc(var(--col-quick-rep-width) - 15px)" }}
+                                title={quickRepName.trim() ? `توزيع هذه الفاتورة سريعاً على المندوب: ${quickRepName}` : "برجاء كتابة اسم المندوب في شريط التوزيع السريع أولاً"}
+                              >
+                                {quickRepName.trim() ? quickRepName : ""}
+                              </button>
+                            </td>
+                          );
+                        }
                         const isActiveCell =
                           activeCell?.rowId === row._id && activeCell?.colKey === col.key;
                         const isInFillPreview =
@@ -6698,6 +7421,9 @@ export default function App() {
                           pageRowIdx !== fillDrag.sourceRowIndex;
                         const dupKind = isDuplicateCell(row, col.key);
                         const preserveDupStyle = dupKind !== null;
+                        const cStyle = cellStyles[row._id]?.[col.key];
+                        const effectiveBg = cStyle?.bg || rStyle?.bg;
+                        const effectiveColor = cStyle?.color || rStyle?.color;
                         return (
                           <td
                             key={col.key}
@@ -6726,11 +7452,11 @@ export default function App() {
                             }`}
                             style={{
                               width: `var(--col-${col.key}-width)`,
-                              ...(!preserveDupStyle && rStyle?.bg ? { backgroundColor: rStyle.bg } : {}),
-                              ...(!preserveDupStyle && rStyle?.color ? { color: rStyle.color } : {}),
-                              ...(preserveDupStyle && rStyle?.bg
+                              ...(!preserveDupStyle && effectiveBg ? { backgroundColor: effectiveBg } : {}),
+                              ...(!preserveDupStyle && effectiveColor ? { color: effectiveColor } : {}),
+                              ...(preserveDupStyle && effectiveBg
                                 ? {
-                                    borderRight: `3px solid ${rStyle.bg}`,
+                                    borderRight: `3px solid ${effectiveBg}`,
                                   }
                                 : {}),
                             }}
@@ -6782,8 +7508,6 @@ export default function App() {
       <AnimatePresence>
         {selectedRowIds.size > 0 && (() => {
           const hasPendingChange = bulkRepName.trim() !== "" || bulkStatusName !== "";
-          const fillSwatches = ["#fef9c3", "#dcfce7", "#dbeafe", "#fee2e2", "#f3e8ff", "#ffedd5"];
-          const textSwatches = ["#0f172a", "#dc2626", "#15803d", "#1d4ed8", "#7e22ce", "#c2410c", "#ffffff"];
           return (
             <div className="fixed bottom-5 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
               <motion.div
@@ -6982,15 +7706,27 @@ export default function App() {
                     <span>طباعة</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleBulkDelete}
-                    className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-300 dark:border-rose-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
-                    title="حذف الشحنات المحددة"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>حذف</span>
-                  </button>
+                  {canDeleteShipments ? (
+                    <button
+                      type="button"
+                      onClick={handleBulkDelete}
+                      className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-300 dark:border-rose-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
+                      title="حذف الشحنات المحددة (يتطلب كلمة المرور)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>حذف</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleBulkHold}
+                      className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:text-amber-300 dark:border-amber-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
+                      title="تعليق الشحنات المحددة (صلاحية المشرف)"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      <span>تعليق</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -7129,11 +7865,13 @@ export default function App() {
                         className="w-full appearance-none pl-8 pr-3 py-2 text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
                         dir="rtl"
                       >
-                        {colConfigs.map((col) => (
-                          <option key={col.key} value={col.key}>
-                            {col.key === "m" ? "مُعرّف الشحنة (m)" : col.label}
-                          </option>
-                        ))}
+                        {colConfigs
+                          .filter((col) => col.key !== "quickRep")
+                          .map((col) => (
+                            <option key={col.key} value={col.key}>
+                              {col.key === "m" ? "مُعرّف الشحنة (m)" : col.label}
+                            </option>
+                          ))}
                       </select>
                       <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
                     </div>
@@ -7182,7 +7920,7 @@ export default function App() {
                   <div>
                     <h4 className="text-[10px] text-slate-500 dark:text-slate-400 font-extrabold block">عداد الشحنات المتطابقة</h4>
                     <span className="text-lg font-black text-slate-800 dark:text-white font-mono tabular-nums">
-                      {bulkUpdateMatchedInvoices.length.toLocaleString()}
+                      {bulkUpdateMatchedInvoices.length.toLocaleString("en-US")}
                     </span>
                   </div>
                 </div>
@@ -7459,21 +8197,6 @@ export default function App() {
         initialStatCards={INITIAL_STAT_CARDS}
       />
 
-      {/* History modal */}
-      <HistoryModal
-        isOpen={isHistoryModalOpen}
-        onClose={() => setIsHistoryModalOpen(false)}
-        history={history}
-        availableDailies={Array.from(
-          new Set(
-            invoices
-              .map((inv) => (inv.daily || "").trim())
-              .filter(Boolean)
-          )
-        )}
-        onRevertEntry={revertHistoryEntry}
-      />
-
       {/* Analytics Dashboard modal */}
       <AnalyticsModal
         isOpen={isChartsModalOpen}
@@ -7647,22 +8370,63 @@ export default function App() {
         isOpen={pendingUpsert !== null}
         sourceLabel={pendingUpsert?.sourceLabel || ""}
         rawRows={pendingUpsert?.rawRows || []}
+        importedRowStyles={pendingUpsert?.importedRowStyles}
         defaultDaily={pendingUpsert?.defaultDaily || ""}
         currentUsername={employeeName}
         onClose={() => setPendingUpsert(null)}
-        onSuccess={async (targetDailies, count) => {
+        onSuccess={async (targetDailies, count, styleByConflictKey) => {
           const uploadedDailies = Array.from(
             new Set(targetDailies.map((d) => d.trim()).filter(Boolean))
           );
           setDailyMode("active");
           setSelectedDailies(uploadedDailies);
           persistDailySelection("active", uploadedDailies);
-          await loadDailiesData({
+          const reloadedRows = await loadDailiesData({
             mode: "active",
             dailies: uploadedDailies,
             refreshSummaries: true,
           });
-          showToast(`تم رفع ${count.toLocaleString("en-US")} شحنة وإعادة تحميل اليوميات النشطة`);
+
+          let styledRowsCount = 0;
+          if (
+            reloadedRows &&
+            reloadedRows.length > 0 &&
+            styleByConflictKey &&
+            Object.keys(styleByConflictKey).length > 0
+          ) {
+            const matchedRowStyles: Record<number, { bg?: string; color?: string }> = {};
+            const matchedCellStyles: Record<number, Record<string, CellColorStyle>> = {};
+
+            reloadedRows.forEach((row) => {
+              const key = `${(row.daily || "").trim()}|||${(row.code || "").trim()}`;
+              const styleData = styleByConflictKey[key];
+              if (!styleData) return;
+
+              let rowHadAny = false;
+              if (styleData.rowStyle && (styleData.rowStyle.bg || styleData.rowStyle.color)) {
+                matchedRowStyles[row._id] = { ...styleData.rowStyle };
+                rowHadAny = true;
+              }
+              if (styleData.cellStyles && Object.keys(styleData.cellStyles).length > 0) {
+                matchedCellStyles[row._id] = { ...styleData.cellStyles };
+                rowHadAny = true;
+              }
+              if (rowHadAny) styledRowsCount++;
+            });
+
+            if (Object.keys(matchedRowStyles).length > 0) {
+              setRowStyles((prev) => ({ ...prev, ...matchedRowStyles }));
+            }
+            if (Object.keys(matchedCellStyles).length > 0) {
+              setCellStyles((prev) => ({ ...prev, ...matchedCellStyles }));
+            }
+          }
+
+          showToast(
+            styledRowsCount > 0
+              ? `تم رفع ${count.toLocaleString("en-US")} شحنة ونسخ ألوان ${styledRowsCount.toLocaleString("en-US")} صف من الإكسل`
+              : `تم رفع ${count.toLocaleString("en-US")} شحنة وإعادة تحميل اليوميات النشطة`
+          );
         }}
       />
 
@@ -7698,12 +8462,18 @@ export default function App() {
         }}
       />
 
-      {/* In-App Delete Confirmation Modal (works inside iframes) */}
+      {/* In-App Delete Confirmation Modal with Password Verification */}
       <AnimatePresence>
         {isDeleteConfirmOpen && (
           <div
             className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-            onClick={() => setIsDeleteConfirmOpen(false)}
+            onClick={() => {
+              if (!isVerifyingDeletePassword) {
+                setIsDeleteConfirmOpen(false);
+                setDeletePassword("");
+                setDeletePasswordError("");
+              }
+            }}
             dir="rtl"
           >
             <motion.div
@@ -7714,53 +8484,152 @@ export default function App() {
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-right"
             >
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-rose-50/60 dark:bg-rose-950/30 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
-                    <Trash2 className="w-4 h-4" />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  executeBulkDelete();
+                }}
+              >
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-rose-50/60 dark:bg-rose-950/30 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
+                      <Trash2 className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                      تأكيد حذف الشحنات المحددة
+                    </h3>
                   </div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    تأكيد حذف الشحنات المحددة
-                  </h3>
+                  <button
+                    type="button"
+                    aria-label="اغلاق"
+                    title="اغلاق"
+                    disabled={isVerifyingDeletePassword}
+                    onClick={() => {
+                      setIsDeleteConfirmOpen(false);
+                      setDeletePassword("");
+                      setDeletePasswordError("");
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  aria-label="اغلاق"
-                  title="اغلاق"
-                  onClick={() => setIsDeleteConfirmOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              <div className="p-5 space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                <p className="font-bold">
-                  هل أنت متأكد من حذف{" "}
-                  <span className="font-mono text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40">
-                    {selectedRowIds.size}
-                  </span>{" "}
-                  شحنة من الجدول الحالي؟
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  سيتم إزالة الشحنات المحددة فوراً من العرض والذاكرة الحالية.
-                </p>
-              </div>
+                <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <p className="font-bold">
+                    هل أنت متأكد من حذف{" "}
+                    <span className="font-mono text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40">
+                      {selectedRowIds.size.toLocaleString("en-US")}
+                    </span>{" "}
+                    شحنة من قاعدة البيانات؟
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    سيتم حذف الشحنات من قاعدة البيانات أولاً على دفعات، ولن تُزال من الجدول إلا بعد التحقق الكامل من الحذف بأمان.
+                  </p>
 
-              <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={executeBulkDelete}
-                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>تأكيد الحذف ({selectedRowIds.size})</span>
-                </button>
-              </div>
+                  {/* Password verification field */}
+                  <div className="pt-2 space-y-1.5">
+                    <label
+                      htmlFor="delete-confirm-password"
+                      className="block text-[11.5px] font-extrabold text-slate-800 dark:text-slate-200"
+                    >
+                      أدخل كلمة مرور حسابك لتأكيد الحذف
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="delete-confirm-password"
+                        type={showDeletePassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        dir="ltr"
+                        autoFocus
+                        disabled={isVerifyingDeletePassword}
+                        value={deletePassword}
+                        onChange={(e) => {
+                          setDeletePassword(e.target.value);
+                          if (deletePasswordError) setDeletePasswordError("");
+                        }}
+                        placeholder="••••••"
+                        className="w-full pr-10 pl-10 py-2.5 text-sm font-mono text-left bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-500 disabled:opacity-60"
+                      />
+                      <Lock className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                      <button
+                        type="button"
+                        onClick={() => setShowDeletePassword((prev) => !prev)}
+                        aria-label={showDeletePassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+                        className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 absolute left-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        {showDeletePassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {deletePasswordError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-[11px] font-bold text-rose-700 dark:text-rose-300"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{deletePasswordError}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isVerifyingDeletePassword}
+                    onClick={() => {
+                      setIsDeleteConfirmOpen(false);
+                      setDeletePassword("");
+                      setDeletePasswordError("");
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isVerifyingDeletePassword || !deletePassword.trim()}
+                    className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {isVerifyingDeletePassword ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>جاري التحقق من كلمة المرور...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>تأكيد الحذف ({selectedRowIds.size.toLocaleString("en-US")})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      {/* Verified Database Delete Progress Modal */}
+      <DeleteProgressModal
+        state={deleteProgress}
+        onClose={() =>
+          setDeleteProgress((prev) => ({
+            ...prev,
+            isOpen: false,
+          }))
+        }
+        onRetryRemaining={() => {
+          if (deleteProgress.remainingRows.length > 0) {
+            runVerifiedBulkDelete(deleteProgress.remainingRows);
+          }
+        }}
+      />
 
       {/* Non-blocking Toast Notification for Shortcuts & Actions */}
       <AnimatePresence>

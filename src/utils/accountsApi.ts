@@ -13,6 +13,60 @@ export interface UserAccountRow {
   role: string;
   approved: boolean;
   auth_id: string | null;
+  last_seen: string | null;
+}
+
+function extractLastSeen(row: Record<string, any>): string | null {
+  const candidates = [
+    row.last_seen,
+    row.last_seen_at,
+    row.last_active_at,
+    row.last_sign_in_at,
+    row.last_login,
+    row.updated_at,
+  ];
+  for (const val of candidates) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      const parsed = new Date(val);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+  }
+  return null;
+}
+
+let lastSeenColumnSupported: boolean | null = null;
+
+/**
+ * Records the active user's last_seen timestamp in public.users if the column exists.
+ * Fails silently and stops retrying if the database schema lacks a last_seen column.
+ */
+export async function touchUserLastSeen(userId: number | string): Promise<void> {
+  if (lastSeenColumnSupported === false) return;
+  try {
+    const { error } = await supabase
+      .from("users")
+      .update({ last_seen: new Date().toISOString() })
+      .eq("id", userId);
+
+    if (error) {
+      const code = String((error as any).code || "");
+      const msg = (error.message || "").toLowerCase();
+      if (
+        code === "42703" ||
+        code === "PGRST204" ||
+        msg.includes("last_seen") ||
+        msg.includes("column")
+      ) {
+        lastSeenColumnSupported = false;
+      }
+      return;
+    }
+    lastSeenColumnSupported = true;
+  } catch {
+    // Non-blocking presence update
+  }
 }
 
 export interface CreateAccountInput {
@@ -39,25 +93,51 @@ export const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "user", label: "مستخدم" },
 ];
 
+export const PRIVILEGED_ROLES = new Set(["admin", "manager"]);
+
+export function normalizeRole(role?: string | null): string {
+  return String(role ?? "").trim().toLowerCase();
+}
+
+export function isPrivilegedRole(role?: string | null): boolean {
+  return PRIVILEGED_ROLES.has(normalizeRole(role));
+}
+
+export function isSupervisorRole(role?: string | null): boolean {
+  return normalizeRole(role) === "supervisor";
+}
+
+export function isRepRole(role?: string | null): boolean {
+  return normalizeRole(role) === "rep";
+}
+
 export function getRoleLabel(role: string): string {
-  const normalized = (role || "").trim().toLowerCase();
+  const normalized = normalizeRole(role);
   const match = ROLE_OPTIONS.find((r) => r.value === normalized);
   return match ? match.label : role || "غير محدد";
 }
 
 const PAGE_SIZE = 1000;
 
+export interface FetchUserAccountsOptions {
+  hidePrivileged?: boolean;
+}
+
 /**
- * Fetches all user accounts from public.users (never reads password column).
+ * Fetches user accounts from public.users (never reads password column).
+ * Optionally excludes privileged roles (admin/manager) for non-manager viewers.
  */
-export async function fetchUserAccounts(): Promise<UserAccountRow[]> {
+export async function fetchUserAccounts(
+  options?: FetchUserAccountsOptions
+): Promise<UserAccountRow[]> {
   const results: UserAccountRow[] = [];
+  const hidePrivileged = Boolean(options?.hidePrivileged);
   let from = 0;
 
   while (true) {
     const { data, error } = await supabase
       .from("users")
-      .select("id, username, phone, role, approved, auth_id")
+      .select("*")
       .order("id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
@@ -68,13 +148,18 @@ export async function fetchUserAccounts(): Promise<UserAccountRow[]> {
     if (!data || data.length === 0) break;
 
     for (const row of data as Record<string, any>[]) {
+      const normalizedRole = normalizeRole(row.role);
+      if (hidePrivileged && isPrivilegedRole(normalizedRole)) {
+        continue;
+      }
       results.push({
         id: row.id,
         username: String(row.username ?? "").trim(),
         phone: row.phone !== null && row.phone !== undefined ? String(row.phone).trim() : null,
-        role: String(row.role ?? "").trim().toLowerCase(),
+        role: normalizedRole,
         approved: Boolean(row.approved),
         auth_id: row.auth_id ? String(row.auth_id) : null,
+        last_seen: extractLastSeen(row),
       });
     }
 
@@ -193,6 +278,7 @@ export async function createUserAccount(
     role: String(data.role ?? "").trim().toLowerCase(),
     approved: Boolean(data.approved),
     auth_id: data.auth_id ? String(data.auth_id) : null,
+    last_seen: extractLastSeen(data),
   };
 }
 
@@ -235,6 +321,7 @@ export async function updateUserAccount(
     role: String(data.role ?? "").trim().toLowerCase(),
     approved: Boolean(data.approved),
     auth_id: data.auth_id ? String(data.auth_id) : null,
+    last_seen: extractLastSeen(data),
   };
 }
 

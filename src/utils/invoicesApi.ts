@@ -335,6 +335,95 @@ export async function deleteInvoiceById(id: number): Promise<void> {
   }
 }
 
+export const DELETE_BATCH_SIZE = 50;
+
+/**
+ * Fetches full raw DB records for a batch of invoice IDs (for Undo Delete backup).
+ */
+export async function fetchRawInvoicesByIds(
+  ids: number[]
+): Promise<Map<number, Record<string, any>>> {
+  const map = new Map<number, Record<string, any>>();
+  if (ids.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("invoices")
+    .select("*")
+    .in("id", ids);
+
+  if (error) {
+    throw new Error("تعذر قراءة بيانات الشحنات من قاعدة البيانات قبل الحذف: " + error.message);
+  }
+
+  for (const row of data || []) {
+    const id = Number(row.id);
+    if (Number.isFinite(id)) {
+      map.set(id, row);
+    }
+  }
+
+  return map;
+}
+
+/**
+ * Deletes a batch of invoice IDs and uses .select("id") so Supabase returns
+ * the exact IDs actually deleted (catching RLS silent blocks).
+ */
+export async function deleteInvoicesByIdsVerified(
+  ids: number[]
+): Promise<Set<number>> {
+  const deleted = new Set<number>();
+  if (ids.length === 0) return deleted;
+
+  const { data, error } = await supabase
+    .from("invoices")
+    .delete()
+    .in("id", ids)
+    .select("id");
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  for (const row of data || []) {
+    const id = Number(row.id);
+    if (Number.isFinite(id)) {
+      deleted.add(id);
+    }
+  }
+
+  return deleted;
+}
+
+/**
+ * Checks Supabase to confirm none of the specified IDs still exist in public.invoices.
+ * Returns the list of IDs that are still present in the database.
+ */
+export async function verifyInvoicesStillExist(
+  ids: number[]
+): Promise<number[]> {
+  const stillExisting: number[] = [];
+  for (let i = 0; i < ids.length; i += DELETE_BATCH_SIZE) {
+    const chunk = ids.slice(i, i + DELETE_BATCH_SIZE);
+    const { data, error } = await supabase
+      .from("invoices")
+      .select("id")
+      .in("id", chunk);
+
+    if (error) {
+      throw new Error("تعذر التحقق من حالة الحذف في قاعدة البيانات: " + error.message);
+    }
+
+    for (const row of data || []) {
+      const id = Number(row.id);
+      if (Number.isFinite(id)) {
+        stillExisting.push(id);
+      }
+    }
+  }
+  return stillExisting;
+}
+
 /**
  * Re-inserts a full raw DB invoice snapshot verbatim (used for Undo Delete).
  */

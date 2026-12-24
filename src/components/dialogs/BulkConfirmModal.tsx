@@ -96,7 +96,7 @@ export const BulkConfirmModal: React.FC<BulkConfirmModalProps> = ({
             {/* Summary Badges */}
             <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800/80 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2 text-xs shrink-0">
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold tabular-nums">
-                الشحنات المتأثرة: {items.length.toLocaleString()}
+                الشحنات المتأثرة: {items.length.toLocaleString("en-US")}
               </span>
               {pendingRep && pendingRep.trim() && (
                 <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 font-bold">

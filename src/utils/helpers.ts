@@ -39,8 +39,71 @@ export function buildSearchIndex(row: Partial<InvoiceRow>): string {
   return parts.map(normalizeArabic).join(" ");
 }
 
+export function toEnglishDigits(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    // Eastern Arabic digits ٠-٩ -> 0-9
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    // Extended Arabic-Indic / Persian digits ۰-۹ -> 0-9
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    // Arabic decimal/thousands separators -> Western equivalents
+    .replace(/\u066B/g, ".")
+    .replace(/\u066C/g, ",")
+    // Arabic AM/PM markers -> English AM/PM (only when following a time or standalone)
+    .replace(/(?<=\d)\s*ص\b/g, " AM")
+    .replace(/(?<=\d)\s*م\b/g, " PM");
+}
+
+export function formatEnglishNumber(
+  value: number | string,
+  options?: Intl.NumberFormatOptions
+): string {
+  const num =
+    typeof value === "number" ? value : Number(toEnglishDigits(value).replace(/,/g, ""));
+  if (!Number.isFinite(num)) return "0";
+  return new Intl.NumberFormat("en-US", options).format(num);
+}
+
+export function formatEnglishDate(input: Date | number | string = new Date()): string {
+  const dateObj = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(dateObj.getTime())) {
+    return typeof input === "string" ? toEnglishDigits(input) : "";
+  }
+  const day = String(dateObj.getDate()).padStart(2, "0");
+  const month = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const year = dateObj.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+export function formatEnglishTime(input: Date | number | string = new Date()): string {
+  const dateObj = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(dateObj.getTime())) {
+    return typeof input === "string" ? toEnglishDigits(input) : "";
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(dateObj);
+}
+
+export function formatHistoryEntryDate(entry: { date?: string; timestamp?: number }): string {
+  if (entry.timestamp && entry.timestamp > 100000000000) {
+    return formatEnglishDate(entry.timestamp);
+  }
+  return toEnglishDigits(entry.date || "");
+}
+
+export function formatHistoryEntryTime(entry: { time?: string; timestamp?: number }): string {
+  if (entry.timestamp && entry.timestamp > 100000000000) {
+    return formatEnglishTime(entry.timestamp);
+  }
+  return toEnglishDigits(entry.time || "");
+}
+
 export function formatCurrency(amount: string | number): string {
-  const parsed = parseFloat(amount.toString());
+  const parsed = parseFloat(toEnglishDigits(amount).replace(/,/g, ""));
   if (isNaN(parsed)) return "0";
   return new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 0,

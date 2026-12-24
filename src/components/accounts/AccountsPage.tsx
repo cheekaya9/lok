@@ -25,9 +25,60 @@ import {
   deleteUserAccount,
   fetchUserAccounts,
   getRoleLabel,
+  isPrivilegedRole,
+  isRepRole,
+  isSupervisorRole,
+  normalizeRole,
   updateUserAccount,
 } from "../../utils/accountsApi";
-import { normalizeArabic } from "../../utils/helpers";
+import {
+  formatEnglishDate,
+  formatEnglishNumber,
+  formatEnglishTime,
+  normalizeArabic,
+} from "../../utils/helpers";
+
+function formatLastSeenInfo(iso: string | null): {
+  isOnline: boolean;
+  label: string;
+  exact: string | null;
+} {
+  if (!iso) {
+    return { isOnline: false, label: "غير مسجل بعد", exact: null };
+  }
+  const dateObj = new Date(iso);
+  if (Number.isNaN(dateObj.getTime())) {
+    return { isOnline: false, label: "غير مسجل بعد", exact: null };
+  }
+  const diffMs = Math.max(0, Date.now() - dateObj.getTime());
+  const diffMin = Math.floor(diffMs / 60000);
+  const exact = `${formatEnglishDate(dateObj)} · ${formatEnglishTime(dateObj)}`;
+
+  if (diffMin < 5) {
+    return { isOnline: true, label: "متصل الآن", exact };
+  }
+  if (diffMin < 60) {
+    return {
+      isOnline: false,
+      label: `منذ ${diffMin.toLocaleString("en-US")} دقيقة`,
+      exact,
+    };
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) {
+    return {
+      isOnline: false,
+      label: `منذ ${diffHours.toLocaleString("en-US")} ساعة`,
+      exact,
+    };
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  return {
+    isOnline: false,
+    label: `منذ ${diffDays.toLocaleString("en-US")} يوم`,
+    exact,
+  };
+}
 
 interface AccountsPageProps {
   currentUser: AppUserProfile;
@@ -79,47 +130,108 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [pendingDelete, setPendingDelete] = useState<UserAccountRow | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
+  const currentRole = normalizeRole(currentUser.role);
+  const isManager = isPrivilegedRole(currentRole);
+  const isSupervisor = isSupervisorRole(currentRole);
+  const canCreateAccount = isManager || isSupervisor;
+
+  const canManageAccount = useCallback(
+    (account: UserAccountRow): boolean => {
+      const isSelf = String(account.id) === String(currentUser.id);
+      if (isManager) return true;
+      if (isSupervisor) {
+        return !isSelf && isRepRole(account.role);
+      }
+      return false;
+    },
+    [currentUser.id, isManager, isSupervisor]
+  );
+
+  const canDeleteAccount = useCallback(
+    (account: UserAccountRow): boolean => {
+      const isSelf = String(account.id) === String(currentUser.id);
+      if (isSelf) return false;
+      return canManageAccount(account);
+    },
+    [canManageAccount, currentUser.id]
+  );
+
+  const canToggleApproval = useCallback(
+    (account: UserAccountRow): boolean => {
+      const isSelf = String(account.id) === String(currentUser.id);
+      if (isSelf && account.approved) return false;
+      return canManageAccount(account);
+    },
+    [canManageAccount, currentUser.id]
+  );
+
   const loadAccounts = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg("");
     try {
-      const rows = await fetchUserAccounts();
+      const rows = await fetchUserAccounts({ hidePrivileged: !isManager });
       setAccounts(rows);
     } catch (err: any) {
       setErrorMsg(err?.message || "تعذر تحميل الحسابات من قاعدة البيانات.");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [isManager]);
 
   useEffect(() => {
     loadAccounts();
   }, [loadAccounts]);
 
+  // Defense-in-depth filter: non-managers never see admin/manager accounts
+  const visibleAccounts = useMemo(() => {
+    if (isManager) return accounts;
+    return accounts.filter((acc) => !isPrivilegedRole(acc.role));
+  }, [accounts, isManager]);
+
+  useEffect(() => {
+    if (!isManager && roleFilter !== "all" && isPrivilegedRole(roleFilter)) {
+      setRoleFilter("all");
+    }
+  }, [isManager, roleFilter]);
+
   const stats = useMemo(() => {
     let approved = 0;
     let pending = 0;
-    for (const acc of accounts) {
+    for (const acc of visibleAccounts) {
       if (acc.approved) approved++;
       else pending++;
     }
-    return { total: accounts.length, approved, pending };
-  }, [accounts]);
+    return { total: visibleAccounts.length, approved, pending };
+  }, [visibleAccounts]);
 
   const availableRoleOptions = useMemo(() => {
     const map = new Map<string, string>();
-    ROLE_OPTIONS.forEach((opt) => map.set(opt.value, opt.label));
-    accounts.forEach((acc) => {
-      if (acc.role && !map.has(acc.role)) {
-        map.set(acc.role, acc.role);
+    ROLE_OPTIONS.forEach((opt) => {
+      if (!isManager && isPrivilegedRole(opt.value)) return;
+      map.set(opt.value, opt.label);
+    });
+    visibleAccounts.forEach((acc) => {
+      const normalized = normalizeRole(acc.role);
+      if (!normalized) return;
+      if (!isManager && isPrivilegedRole(normalized)) return;
+      if (!map.has(normalized)) {
+        map.set(normalized, acc.role);
       }
     });
     return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
-  }, [accounts]);
+  }, [visibleAccounts, isManager]);
+
+  const formRoleOptions = useMemo(() => {
+    if (isManager) return availableRoleOptions;
+    if (isSupervisor) {
+      return [{ value: "rep", label: getRoleLabel("rep") }];
+    }
+    return [];
+  }, [availableRoleOptions, isManager, isSupervisor]);
 
   const filteredAccounts = useMemo(() => {
     const q = normalizeArabic(searchQuery.trim());
-    return accounts.filter((acc) => {
+    return visibleAccounts.filter((acc) => {
       if (roleFilter !== "all" && acc.role !== roleFilter) return false;
       if (statusFilter === "approved" && !acc.approved) return false;
       if (statusFilter === "pending" && acc.approved) return false;
@@ -129,29 +241,42 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       );
       return hay.includes(q);
     });
-  }, [accounts, searchQuery, roleFilter, statusFilter]);
+  }, [visibleAccounts, searchQuery, roleFilter, statusFilter]);
 
   const openAddModal = () => {
+    if (!canCreateAccount) {
+      onShowToast("ليس لديك صلاحية إضافة حسابات جديدة.");
+      return;
+    }
     setEditingAccount(null);
     setFormUsername("");
     setFormPhone("");
     setFormEmail("");
     setFormPassword("");
     setShowPassword(false);
-    setFormRole("supervisor");
+    setFormRole(isManager ? "supervisor" : "rep");
     setFormApproved(true);
     setFormError("");
     setIsFormOpen(true);
   };
 
   const openEditModal = (account: UserAccountRow) => {
+    if (!canManageAccount(account)) {
+      const isSelf = String(account.id) === String(currentUser.id);
+      onShowToast(
+        isSelf
+          ? "لا يمكنك تعديل حسابك الشخصي."
+          : "صلاحيتك تتيح تعديل حسابات المندوبين فقط."
+      );
+      return;
+    }
     setEditingAccount(account);
     setFormUsername(account.username);
     setFormPhone(account.phone || "");
     setFormEmail("");
     setFormPassword("");
     setShowPassword(false);
-    setFormRole(account.role || "supervisor");
+    setFormRole(isManager ? account.role || "supervisor" : "rep");
     setFormApproved(account.approved);
     setFormError("");
     setIsFormOpen(true);
@@ -176,13 +301,30 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       return;
     }
 
+    const effectiveRole = isManager ? normalizeRole(formRole) || "supervisor" : "rep";
+
+    if (!isManager && isPrivilegedRole(effectiveRole)) {
+      setFormError("ليس لديك صلاحية تعيين صلاحية مدير أو أدمن.");
+      return;
+    }
+
+    if (editingAccount) {
+      if (!canManageAccount(editingAccount)) {
+        setFormError("ليس لديك صلاحية تعديل هذا الحساب.");
+        return;
+      }
+    } else if (!canCreateAccount) {
+      setFormError("ليس لديك صلاحية إنشاء حسابات جديدة.");
+      return;
+    }
+
     setIsSaving(true);
     try {
       if (editingAccount) {
         const updated = await updateUserAccount(editingAccount.id, {
           username: cleanUsername,
           phone: cleanPhone,
-          role: formRole,
+          role: effectiveRole,
           approved: formApproved,
         });
         setAccounts((prev) =>
@@ -195,7 +337,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           phone: cleanPhone,
           email: formEmail.trim() || undefined,
           password: formPassword || undefined,
-          role: formRole,
+          role: effectiveRole,
           approved: formApproved,
         });
         setAccounts((prev) => [...prev, created]);
@@ -212,8 +354,12 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
   const handleToggleApproved = async (account: UserAccountRow) => {
     const isSelf = String(account.id) === String(currentUser.id);
-    if (isSelf && account.approved) {
-      onShowToast("لا يمكنك تعطيل حسابك الحالي أثناء تسجيل الدخول.");
+    if (!canToggleApproval(account)) {
+      onShowToast(
+        isSelf
+          ? "لا يمكنك تعديل أو تعطيل حسابك الحالي."
+          : "صلاحيتك تتيح تعديل حسابات المندوبين فقط."
+      );
       return;
     }
 
@@ -222,7 +368,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       const updated = await updateUserAccount(account.id, {
         username: account.username,
         phone: account.phone || "",
-        role: account.role,
+        role: isManager ? account.role : "rep",
         approved: !account.approved,
       });
       setAccounts((prev) =>
@@ -242,8 +388,13 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    if (String(pendingDelete.id) === String(currentUser.id)) {
-      onShowToast("لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول.");
+    if (!canDeleteAccount(pendingDelete)) {
+      const isSelf = String(pendingDelete.id) === String(currentUser.id);
+      onShowToast(
+        isSelf
+          ? "لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول."
+          : "صلاحيتك تتيح حذف حسابات المندوبين فقط."
+      );
       setPendingDelete(null);
       return;
     }
@@ -294,7 +445,11 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 إدارة الحسابات
               </h1>
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                عرض وإضافة وتعديل وحذف حسابات المستخدمين في قاعدة البيانات
+                {isManager
+                  ? "عرض وإضافة وتعديل وحذف حسابات المستخدمين في قاعدة البيانات"
+                  : isSupervisor
+                  ? "عرض الحسابات (عدا المدير) — يمكنك إضافة وتعديل وحذف حسابات المندوبين فقط"
+                  : "عرض الحسابات (عدا حسابات المدير)"}
               </p>
             </div>
           </div>
@@ -302,13 +457,13 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono tabular-nums">
-                الكل: {stats.total}
+                الكل: {formatEnglishNumber(stats.total)}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/60 font-mono tabular-nums">
-                مفعّل: {stats.approved}
+                مفعّل: {formatEnglishNumber(stats.approved)}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/60 font-mono tabular-nums">
-                غير مفعّل: {stats.pending}
+                غير مفعّل: {formatEnglishNumber(stats.pending)}
               </span>
             </div>
 
@@ -323,54 +478,129 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin text-blue-600" : ""}`} />
             </button>
 
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة حساب</span>
-            </button>
+            {canCreateAccount && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isSupervisor ? "إضافة مندوب" : "إضافة حساب"}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Search & Filters */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث بالاسم أو رقم الموبايل أو الصلاحية..."
-              className="w-full pr-9 pl-3 py-2 text-xs font-bold bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
-            />
+        {/* Search & Filter Buttons */}
+        <div className="flex flex-col gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث بالاسم أو رقم الموبايل أو الصلاحية..."
+                className="w-full pr-9 pl-3 py-2 text-xs font-bold bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+              />
+            </div>
+
+            {/* Status Filter Buttons */}
+            <div
+              className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700"
+              role="group"
+              aria-label="تصفية حسب الحالة"
+            >
+              {(
+                [
+                  { value: "all", label: "كل الحالات", count: stats.total, activeCls: "bg-blue-600 text-white shadow-sm" },
+                  { value: "approved", label: "مفعّل", count: stats.approved, activeCls: "bg-emerald-600 text-white shadow-sm" },
+                  { value: "pending", label: "غير مفعّل", count: stats.pending, activeCls: "bg-amber-600 text-white shadow-sm" },
+                ] as const
+              ).map((opt) => {
+                const active = statusFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.value)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      active
+                        ? opt.activeCls
+                        : "text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums leading-none ${
+                        active
+                          ? "bg-white/25 text-white"
+                          : "bg-slate-200/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {formatEnglishNumber(opt.count)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <select
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
+          {/* Role Filter Buttons */}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
             aria-label="تصفية حسب الصلاحية"
-            className="px-3 py-2 text-xs font-bold bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/25 cursor-pointer"
           >
-            <option value="all">كل الصلاحيات</option>
-            {availableRoleOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            <button
+              type="button"
+              onClick={() => setRoleFilter("all")}
+              className={`px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                roleFilter === "all"
+                  ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                  : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <span>كل الصلاحيات</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums leading-none ${
+                  roleFilter === "all"
+                    ? "bg-white/25 text-white"
+                    : "bg-slate-200/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {formatEnglishNumber(visibleAccounts.length)}
+              </span>
+            </button>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "all" | "approved" | "pending")}
-            aria-label="تصفية حسب الحالة"
-            className="px-3 py-2 text-xs font-bold bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/25 cursor-pointer"
-          >
-            <option value="all">كل الحالات</option>
-            <option value="approved">مفعّل فقط</option>
-            <option value="pending">غير مفعّل فقط</option>
-          </select>
+            {availableRoleOptions.map((opt) => {
+              const active = roleFilter === opt.value;
+              const roleCount = visibleAccounts.filter((a) => a.role === opt.value).length;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setRoleFilter(opt.value)}
+                  className={`px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    active
+                      ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                      : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums leading-none ${
+                      active
+                        ? "bg-white/25 text-white"
+                        : "bg-slate-200/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    {formatEnglishNumber(roleCount)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -405,7 +635,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm py-14 px-6 flex flex-col items-center justify-center gap-2 text-center">
             <Users className="w-10 h-10 text-slate-300 dark:text-slate-700" />
             <h3 className="text-sm font-extrabold text-slate-700 dark:text-slate-200">
-              {accounts.length === 0
+              {visibleAccounts.length === 0
                 ? "لا توجد حسابات مسجلة"
                 : "لا توجد حسابات مطابقة للبحث أو التصفية"}
             </h3>
@@ -450,7 +680,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                       </span>
                     </div>
                     <span className="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-mono font-extrabold tabular-nums">
-                      {roleAccounts.length} حساب
+                      {formatEnglishNumber(roleAccounts.length)} حساب
                     </span>
                   </div>
 
@@ -458,6 +688,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   <div className="p-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                     {roleAccounts.map((acc) => {
                       const isSelf = String(acc.id) === String(currentUser.id);
+                      const allowEdit = canManageAccount(acc);
+                      const allowDelete = canDeleteAccount(acc);
+                      const allowToggle = canToggleApproval(acc);
                       return (
                         <div
                           key={String(acc.id)}
@@ -492,10 +725,14 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                             <button
                               type="button"
                               onClick={() => handleToggleApproved(acc)}
-                              disabled={togglingId === acc.id || (isSelf && acc.approved)}
+                              disabled={togglingId === acc.id || !allowToggle}
                               title={
                                 isSelf && acc.approved
                                   ? "لا يمكن تعطيل حسابك الحالي"
+                                  : !allowToggle
+                                  ? isSelf
+                                    ? "لا يمكنك تعديل حسابك الشخصي"
+                                    : "يمكن للمشرف تعديل حالة حسابات المندوبين فقط"
                                   : acc.approved
                                   ? "اضغط لتعطيل الحساب"
                                   : "اضغط لتفعيل الحساب"
@@ -517,12 +754,61 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                             </button>
                           </div>
 
+                          {/* Last Seen Info */}
+                          {(() => {
+                            const lastSeen = formatLastSeenInfo(acc.last_seen);
+                            return (
+                              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 text-[11px]">
+                                <span className="inline-flex items-center gap-1.5 font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${
+                                      lastSeen.isOnline
+                                        ? "bg-emerald-500 animate-pulse"
+                                        : lastSeen.exact
+                                        ? "bg-slate-400 dark:bg-slate-500"
+                                        : "bg-slate-300 dark:bg-slate-600"
+                                    }`}
+                                  />
+                                  <span>آخر ظهور:</span>
+                                </span>
+                                <div className="flex flex-col items-end min-w-0">
+                                  <span
+                                    className={`font-extrabold truncate ${
+                                      lastSeen.isOnline
+                                        ? "text-emerald-600 dark:text-emerald-400"
+                                        : lastSeen.exact
+                                        ? "text-slate-700 dark:text-slate-200"
+                                        : "text-slate-400 dark:text-slate-500"
+                                    }`}
+                                  >
+                                    {lastSeen.label}
+                                  </span>
+                                  {lastSeen.exact && (
+                                    <span
+                                      className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums"
+                                      dir="ltr"
+                                    >
+                                      {lastSeen.exact}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+
                           <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => openEditModal(acc)}
-                              className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                              title="تعديل الحساب"
+                              disabled={!allowEdit}
+                              className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={
+                                allowEdit
+                                  ? "تعديل الحساب"
+                                  : isSelf
+                                  ? "لا يمكنك تعديل حسابك الشخصي"
+                                  : "يمكن للمشرف تعديل حسابات المندوبين فقط"
+                              }
                             >
                               <Pencil className="w-3.5 h-3.5" />
                               <span>تعديل</span>
@@ -530,10 +816,19 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
                             <button
                               type="button"
-                              onClick={() => setPendingDelete(acc)}
-                              disabled={isSelf}
+                              onClick={() => {
+                                if (!allowDelete) return;
+                                setPendingDelete(acc);
+                              }}
+                              disabled={!allowDelete}
                               className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                              title={isSelf ? "لا يمكنك حذف حسابك الحالي" : "حذف الحساب"}
+                              title={
+                                allowDelete
+                                  ? "حذف الحساب"
+                                  : isSelf
+                                  ? "لا يمكنك حذف حسابك الحالي"
+                                  : "يمكن للمشرف حذف حسابات المندوبين فقط"
+                              }
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>حذف</span>
@@ -674,16 +969,22 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   الصلاحية / الدور
                 </label>
                 <select
-                  value={formRole}
+                  value={isManager ? formRole : "rep"}
                   onChange={(e) => setFormRole(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 cursor-pointer"
+                  disabled={!isManager}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
                 >
-                  {availableRoleOptions.map((opt) => (
+                  {formRoleOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
                   ))}
                 </select>
+                {isSupervisor && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+                    صلاحيتك كمشرف تتيح إنشاء وتعديل حسابات المندوبين فقط.
+                  </p>
+                )}
               </div>
 
               <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 cursor-pointer select-none">
