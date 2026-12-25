@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useDeferredValue, useCallback } from "react";
+import { createPortal } from "react-dom";
 import * as XLSX from "xlsx";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -71,7 +72,8 @@ import {
   Lock,
   Loader2,
   Wifi,
-  WifiOff
+  WifiOff,
+  GripHorizontal
 } from "lucide-react";
 
 import { InvoiceRow, ActionHistoryEntry, HistoryActionType, ColumnConfig } from "./types";
@@ -96,6 +98,8 @@ import {
   BulkChangePreviewItem,
 } from "./components/dialogs/BulkConfirmModal";
 import { StatusDropdown } from "./components/ui/StatusDropdown";
+import { RepAccountDropdown } from "./components/ui/RepAccountDropdown";
+import { CreateRepAccountModal } from "./components/ui/CreateRepAccountModal";
 import { LightShippingLogo } from "./components/ui/LightShippingLogo";
 import { DailyFilterBar } from "./components/filters/DailyFilterBar";
 import { AccountsPage } from "./components/accounts/AccountsPage";
@@ -120,7 +124,14 @@ import {
   supabase,
   verifyCurrentUserPassword,
 } from "./utils/supabaseClient";
-import { touchUserLastSeen } from "./utils/accountsApi";
+import {
+  fetchUserAccounts,
+  isPrivilegedRole,
+  isRepRole,
+  isSupervisorRole,
+  touchUserLastSeen,
+  type UserAccountRow,
+} from "./utils/accountsApi";
 import {
   DELETE_BATCH_SIZE,
   DailyArchiveMode,
@@ -277,7 +288,6 @@ const INITIAL_STAT_CARDS: StatCardConfig[] = [
   { key: "filtered", label: "المطابق للبحث", visible: true },
   { key: "withRep", label: "بمندوب", visible: true },
   { key: "withoutRep", label: "بدون مندوب", visible: true },
-  { key: "amount", label: "المبلغ الإجمالي", visible: true },
   { key: "duplicate", label: "مكرر هاتف/هاتف بديل", visible: true },
   { key: "withoutPhone", label: "بدون هاتف", visible: true },
   { key: "withoutAmount", label: "بدون مبلغ", visible: true },
@@ -318,6 +328,10 @@ export default function App() {
   const [isStatsExpanded, setIsStatsExpanded] = useState<boolean>(() => {
     return localStorage.getItem("fatori_stats_expanded") !== "false";
   });
+  const [isHoldModalOpen, setIsHoldModalOpen] = useState<boolean>(false);
+  const [holdReasonInput, setHoldReasonInput] = useState<string>("");
+  const [holdReasonError, setHoldReasonError] = useState<string>("");
+  const [isSubmittingHold, setIsSubmittingHold] = useState<boolean>(false);
   
   const [statCardsConfig, setStatCardsConfig] = useState<StatCardConfig[]>(() => {
     const saved = localStorage.getItem("fatori_stat_cards_config");
@@ -359,6 +373,7 @@ export default function App() {
   const isAuthenticated = authUser !== null;
   const userRole = (authUser?.role || "").trim().toLowerCase();
   const canDeleteShipments = userRole === "manager" || userRole === "admin";
+  const canCreateRepAccount = isPrivilegedRole(userRole) || isSupervisorRole(userRole);
   const [activePage, setActivePage] = useState<"shipments" | "history" | "accounts">("shipments");
 
   // Daily filter & Supabase live loading states (persisted in localStorage)
@@ -634,7 +649,8 @@ export default function App() {
     return saved ? JSON.parse(saved) : [];
   });
   const [activeStatTab, setActiveStatTab] = useState<string>(() => {
-    return localStorage.getItem("fatori_active_stat_tab") || "all";
+    const saved = localStorage.getItem("fatori_active_stat_tab") || "all";
+    return saved === "amount" ? "all" : saved;
   });
   const [pulsingStatCardKey, setPulsingStatCardKey] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -710,6 +726,13 @@ export default function App() {
     return INITIAL_COLUMNS;
   });
   const [activeColFilterDropdown, setActiveColFilterDropdown] = useState<string | null>(null);
+  const activeColFilterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [colFilterPopoverStyle, setColFilterPopoverStyle] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const [colFilterSearch, setColFilterSearch] = useState<string>("");
   const [colFilters, setColFilters] = useState<Record<string, string[]>>(() => {
     const saved = localStorage.getItem("fatori_col_filters");
@@ -734,9 +757,61 @@ export default function App() {
   const [bgColorFilter, setBgColorFilter] = useState<string | null>(null);
   const [textColorFilter, setTextColorFilter] = useState<string | null>(null);
 
-  // Close column filter popup on outside click or Escape
+  const computeColFilterPopoverPos = useCallback((btn: HTMLButtonElement | null) => {
+    if (!btn) return null;
+    const POPUP_WIDTH = 264;
+    const margin = 8;
+    const btnRect = btn.getBoundingClientRect();
+    const tableRect = tableContainerRef.current?.getBoundingClientRect();
+
+    const minLeft = Math.max(margin, (tableRect ? tableRect.left : 0) + margin);
+    const maxRight = Math.min(
+      window.innerWidth - margin,
+      (tableRect ? tableRect.right : window.innerWidth) - margin
+    );
+    const availableWidth = maxRight - minLeft;
+    const width = Math.min(POPUP_WIDTH, Math.max(220, availableWidth));
+
+    let left = btnRect.right - width;
+    if (availableWidth >= width) {
+      left = Math.min(Math.max(left, minLeft), maxRight - width);
+    } else {
+      left = Math.min(
+        Math.max(left, margin),
+        Math.max(margin, window.innerWidth - width - margin)
+      );
+    }
+
+    const tableTop = tableRect ? Math.max(margin, tableRect.top + margin) : margin;
+    const tableBottom = tableRect
+      ? Math.min(window.innerHeight - margin, tableRect.bottom - margin)
+      : window.innerHeight - margin;
+
+    let top = Math.max(tableTop, btnRect.bottom + 6);
+    let maxHeight = Math.min(440, tableBottom - top);
+
+    if (maxHeight < 220) {
+      const viewportBottom = window.innerHeight - margin;
+      top = Math.max(margin, Math.min(top, viewportBottom - 260));
+      maxHeight = Math.min(440, Math.max(180, viewportBottom - top));
+    }
+
+    return { top, left, width, maxHeight };
+  }, []);
+
+  // Close column filter popup on outside click or Escape & keep clamped inside table bounds
   useEffect(() => {
-    if (!activeColFilterDropdown) return;
+    if (!activeColFilterDropdown) {
+      setColFilterPopoverStyle(null);
+      return;
+    }
+
+    const syncPos = () => {
+      const next = computeColFilterPopoverPos(activeColFilterBtnRef.current);
+      if (next) setColFilterPopoverStyle(next);
+    };
+    syncPos();
+
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && target.closest("[data-col-filter-container]")) return;
@@ -745,13 +820,18 @@ export default function App() {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setActiveColFilterDropdown(null);
     };
+
     document.addEventListener("mousedown", handleOutside);
     window.addEventListener("keydown", handleEsc);
+    window.addEventListener("resize", syncPos);
+    window.addEventListener("scroll", syncPos, true);
     return () => {
       document.removeEventListener("mousedown", handleOutside);
       window.removeEventListener("keydown", handleEsc);
+      window.removeEventListener("resize", syncPos);
+      window.removeEventListener("scroll", syncPos, true);
     };
-  }, [activeColFilterDropdown]);
+  }, [activeColFilterDropdown, computeColFilterPopoverPos]);
 
   // Sync colFilters to storage
   useEffect(() => {
@@ -825,6 +905,72 @@ export default function App() {
   const [financeStatsCollapsed, setFinanceStatsCollapsed] = useState<boolean>(() => {
     return localStorage.getItem("fatori_finance_stats_collapsed") === "true";
   });
+  const [workspaceHeight, setWorkspaceHeight] = useState<number | null>(() => {
+    const saved = localStorage.getItem("fatori_workspace_height");
+    if (!saved) return null;
+    const parsed = Number(saved);
+    return Number.isFinite(parsed) && parsed >= 320 && parsed <= 2400 ? parsed : null;
+  });
+  const [isResizingWorkspace, setIsResizingWorkspace] = useState<boolean>(false);
+  const mainWorkspaceRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (workspaceHeight === null) {
+      localStorage.removeItem("fatori_workspace_height");
+    } else {
+      localStorage.setItem("fatori_workspace_height", String(Math.round(workspaceHeight)));
+    }
+  }, [workspaceHeight]);
+
+  const startWorkspaceResize = useCallback(
+    (direction: "top" | "bottom") => (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startY = e.clientY;
+      const startHeight =
+        mainWorkspaceRef.current?.getBoundingClientRect().height ||
+        workspaceHeight ||
+        Math.max(420, window.innerHeight - 220);
+      let didAutoCollapse = false;
+
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "ns-resize";
+      setIsResizingWorkspace(true);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const delta =
+          direction === "bottom"
+            ? moveEvent.clientY - startY
+            : startY - moveEvent.clientY;
+
+        if (direction === "top" && delta >= 24 && !didAutoCollapse && isStatsExpanded) {
+          didAutoCollapse = true;
+          setIsStatsExpanded(false);
+        }
+
+        const nextHeight = Math.min(2400, Math.max(320, Math.round(startHeight + delta)));
+        setWorkspaceHeight(nextHeight);
+      };
+
+      const handleMouseUp = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", handleMouseUp);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        setIsResizingWorkspace(false);
+      };
+
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", handleMouseUp);
+    },
+    [workspaceHeight, isStatsExpanded]
+  );
+
+  const resetWorkspaceHeight = useCallback(() => {
+    setWorkspaceHeight(null);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("fatori_delivery_stats_collapsed", deliveryStatsCollapsed.toString());
@@ -1044,6 +1190,42 @@ export default function App() {
   const [quickRepName, setQuickRepName] = useState<string>("");
   const [bulkRepName, setBulkRepName] = useState<string>("");
   const [bulkStatusName, setBulkStatusName] = useState<string>("");
+  const [dbRepAccounts, setDbRepAccounts] = useState<UserAccountRow[]>([]);
+  const [isLoadingDbRepAccounts, setIsLoadingDbRepAccounts] = useState<boolean>(false);
+  const [dbRepAccountsError, setDbRepAccountsError] = useState<string>("");
+  const [createRepModalTarget, setCreateRepModalTarget] = useState<{
+    target: "main" | "modal" | "qr";
+    initialName: string;
+  } | null>(null);
+
+  const loadDbRepAccounts = useCallback(async () => {
+    setIsLoadingDbRepAccounts(true);
+    setDbRepAccountsError("");
+    try {
+      const rows = await fetchUserAccounts({ hidePrivileged: true });
+      const repsOnly = rows
+        .filter((acc) => isRepRole(acc.role) && acc.username.trim().length > 0)
+        .sort((a, b) => a.username.localeCompare(b.username, "ar"));
+      setDbRepAccounts(repsOnly);
+    } catch (err: any) {
+      setDbRepAccountsError(
+        err?.message || "تعذر تحميل حسابات المندوبين من قاعدة البيانات."
+      );
+    } finally {
+      setIsLoadingDbRepAccounts(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setDbRepAccounts([]);
+      setDbRepAccountsError("");
+      return;
+    }
+    if (activePage === "shipments") {
+      loadDbRepAccounts();
+    }
+  }, [isAuthenticated, activePage, loadDbRepAccounts]);
   const [pendingBulkConfirm, setPendingBulkConfirm] = useState<{
     target: "main" | "modal";
     repName: string;
@@ -1097,6 +1279,13 @@ export default function App() {
     currentRowIndex: number;
     value: string;
   } | null>(null);
+  const fillDragRef = useRef<{
+    colKey: string;
+    sourceRowIndex: number;
+    currentRowIndex: number;
+    value: string;
+  } | null>(null);
+  const isFillDragging = fillDrag !== null;
   const clipboardCellRef = useRef<string>("");
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -1136,6 +1325,12 @@ export default function App() {
   const [qrSuccess, setQrSuccess] = useState<string>("");
   const [qrSessionId, setQrSessionId] = useState<string>("");
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (isQrModalOpen && isAuthenticated) {
+      loadDbRepAccounts();
+    }
+  }, [isQrModalOpen, isAuthenticated, loadDbRepAccounts]);
 
   const simulateMobileScan = useCallback((codeVal: string) => {
     if (!codeVal.trim()) return;
@@ -4013,32 +4208,67 @@ export default function App() {
 
   // Fill-handle drag tracking (Excel-style drag down/up to copy cell value)
   useEffect(() => {
-    if (!fillDrag) return;
+    if (!isFillDragging) return;
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "crosshair";
+
+    const resolveRowIdxFromPoint = (clientX: number, clientY: number): number | null => {
+      const elements = document.elementsFromPoint
+        ? document.elementsFromPoint(clientX, clientY)
+        : [document.elementFromPoint(clientX, clientY)].filter(Boolean);
+      for (const el of elements) {
+        if (!(el instanceof Element)) continue;
+        if (el.hasAttribute("data-fill-handle")) continue;
+        const td = el.closest("[data-page-row-index]") as HTMLElement | null;
+        if (td) {
+          const idx = parseInt(td.getAttribute("data-page-row-index") || "", 10);
+          if (!isNaN(idx)) return idx;
+        }
+      }
+      return null;
+    };
 
     const handleMouseMove = (e: MouseEvent) => {
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const td = el?.closest("[data-page-row-index]") as HTMLElement | null;
-      if (td) {
-        const idx = parseInt(td.getAttribute("data-page-row-index") || "", 10);
-        if (!isNaN(idx) && idx !== fillDrag.currentRowIndex) {
-          setFillDrag((prev) => (prev ? { ...prev, currentRowIndex: idx } : null));
+      const current = fillDragRef.current;
+      if (!current) return;
+
+      const container = tableContainerRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        if (e.clientY > rect.bottom - 28 && e.clientY <= rect.bottom + 80) {
+          container.scrollTop += 18;
+        } else if (e.clientY < rect.top + 48 && e.clientY >= rect.top - 60) {
+          container.scrollTop -= 18;
         }
+      }
+
+      const idx = resolveRowIdxFromPoint(e.clientX, e.clientY);
+      if (idx !== null && idx !== current.currentRowIndex) {
+        const next = { ...current, currentRowIndex: idx };
+        fillDragRef.current = next;
+        setFillDrag(next);
       }
     };
 
     const handleMouseUp = () => {
-      const minIdx = Math.min(fillDrag.sourceRowIndex, fillDrag.currentRowIndex);
-      const maxIdx = Math.max(fillDrag.sourceRowIndex, fillDrag.currentRowIndex);
+      const current = fillDragRef.current;
+      fillDragRef.current = null;
+      setFillDrag(null);
+      if (!current) return;
+
+      const minIdx = Math.min(current.sourceRowIndex, current.currentRowIndex);
+      const maxIdx = Math.max(current.sourceRowIndex, current.currentRowIndex);
       const targetIds = new Set<number>();
       for (let i = minIdx; i <= maxIdx; i++) {
-        if (i === fillDrag.sourceRowIndex) continue;
+        if (i === current.sourceRowIndex) continue;
         const row = paginatedData[i];
         if (row) targetIds.add(row._id);
       }
-      const { colKey, value } = fillDrag;
-      setFillDrag(null);
       if (targetIds.size > 0) {
-        applyColumnValueToRows(targetIds, colKey, value, "تكرار بالسحب");
+        applyColumnValueToRows(targetIds, current.colKey, current.value, "تكرار بالسحب");
       }
     };
 
@@ -4047,8 +4277,10 @@ export default function App() {
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
     };
-  }, [fillDrag, paginatedData, applyColumnValueToRows]);
+  }, [isFillDragging, paginatedData, applyColumnValueToRows]);
 
   // Apply fill / text color style to selected rows (or active row) with Before/After confirmation first
   const applyStyleToSelectedRows = (styleUpdate: { bg?: string | null; color?: string | null }) => {
@@ -4261,6 +4493,12 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.altKey) return;
       const key = e.key.toLowerCase();
+      const code = e.code;
+      const isKeyS = key === "s" || code === "KeyS";
+      const isKeyZ = key === "z" || code === "KeyZ";
+      const isKeyC = key === "c" || code === "KeyC";
+      const isKeyV = key === "v" || code === "KeyV";
+      const isKeyD = key === "d" || code === "KeyD";
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isFormInput = tag === "input" || tag === "textarea" || tag === "select";
@@ -4276,16 +4514,18 @@ export default function App() {
         isAddDataModalOpen ||
         pendingBulkConfirm !== null ||
         pendingPriceInput !== null ||
-        pendingTableEdit !== null
+        pendingTableEdit !== null ||
+        createRepModalTarget !== null ||
+        isHoldModalOpen
       ) {
-        if (key === "s") {
+        if (isKeyS) {
           e.preventDefault();
           await saveChangesDirect();
         }
         return;
       }
 
-      if (key === "s") {
+      if (isKeyS) {
         e.preventDefault();
         await saveChangesDirect();
         return;
@@ -4293,7 +4533,7 @@ export default function App() {
 
       if (isFormInput) return;
 
-      if (key === "z" && !e.shiftKey) {
+      if (isKeyZ && !e.shiftKey) {
         if (history.length > 0 && !isEditableCell) {
           e.preventDefault();
           triggerUndo();
@@ -4310,7 +4550,7 @@ export default function App() {
         return;
       }
 
-      if (key === "c") {
+      if (isKeyC) {
         if (!activeCell) return;
         const sel = window.getSelection();
         if (sel && sel.toString().length > 0 && isEditableCell) return; // allow native substring copy
@@ -4339,7 +4579,7 @@ export default function App() {
         return;
       }
 
-      if (key === "v") {
+      if (isKeyV) {
         if (!activeCell) return;
         e.preventDefault();
         let text = clipboardCellRef.current;
@@ -4362,7 +4602,7 @@ export default function App() {
         return;
       }
 
-      if (key === "d") {
+      if (isKeyD) {
         if (!activeCell) return;
         e.preventDefault();
         const colKey = activeCell.colKey;
@@ -4380,6 +4620,8 @@ export default function App() {
             const aboveRow = paginatedData[pageIdx - 1];
             const sourceVal = String((aboveRow as any)[colKey] || "");
             applyColumnValueToRows(new Set([activeCell.rowId]), colKey, sourceVal, "تكرار لأسفل (Ctrl+D)");
+          } else {
+            showToast("حدد صفين أو أكثر أو قف على صف أسفل الصف الأول لاستخدام Ctrl+D");
           }
         }
       }
@@ -4398,6 +4640,8 @@ export default function App() {
     pendingBulkConfirm,
     pendingPriceInput,
     pendingTableEdit,
+    createRepModalTarget,
+    isHoldModalOpen,
     history,
     activeCell,
     selectedRowIds,
@@ -4411,8 +4655,181 @@ export default function App() {
   const handleBulkHold = () => {
     if (selectedRowIds.size === 0) return;
     setOpenColorPicker(null);
+    setHoldReasonInput("");
+    setHoldReasonError("");
+    setIsSubmittingHold(false);
+    setIsHoldModalOpen(true);
+  };
+
+  const handleConfirmBulkHold = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const reason = holdReasonInput.trim();
+    if (!reason) {
+      setHoldReasonError("يرجى كتابة سبب التعليق قبل التأكيد.");
+      return;
+    }
+    if (selectedRowIds.size === 0) {
+      setIsHoldModalOpen(false);
+      return;
+    }
+
     const targetIds = new Set<number>(Array.from(selectedRowIds) as number[]);
-    applyColumnValueToRows(targetIds, "status", "معلق", "تعليق الشحنات المحددة");
+    const eventLabel = `تعليق: ${reason}`;
+    const pendingItems: Array<{
+      original: InvoiceRow;
+      updated: InvoiceRow;
+      patch: Partial<InvoiceRow>;
+      mods: Record<string, string>;
+      entries: ActionHistoryEntry[];
+    }> = [];
+
+    invoices.forEach((r) => {
+      if (!targetIds.has(r._id)) return;
+      const oldStatus = String(r.status || "");
+      const prevAdjusted = String(r.adjustedPrice || "");
+      const prevReason = String(r.statusReason || "");
+
+      const resolved = resolveAdjustedPrice(
+        oldStatus,
+        "معلق",
+        String(r.amount || ""),
+        prevAdjusted,
+        undefined,
+        prevReason
+      );
+
+      const updated: InvoiceRow = {
+        ...r,
+        status: "معلق",
+        statusReason: reason,
+        adjustedPrice: resolved.adjustedPrice,
+        employeeName: supervisorNameRef.current,
+        event: eventLabel,
+      };
+      updated._search = buildSearchIndex(updated);
+
+      const patch: Partial<InvoiceRow> = {
+        status: "معلق",
+        statusReason: reason,
+        employeeName: supervisorNameRef.current,
+        event: eventLabel,
+      };
+
+      const mods: Record<string, string> = {};
+      const entries: ActionHistoryEntry[] = [];
+
+      if (oldStatus !== "معلق") {
+        mods[`${r._id}_status`] = oldStatus;
+        entries.push(
+          buildHistoryEntry({
+            actionType: "cell_edit",
+            row: r,
+            id: r._id,
+            col: "status",
+            colLabel: getColumnDisplayLabel("status"),
+            oldVal: oldStatus,
+            newVal: "معلق",
+            eventLabel,
+          })
+        );
+      }
+
+      if (prevReason !== reason) {
+        mods[`${r._id}_statusReason`] = prevReason;
+        entries.push(
+          buildHistoryEntry({
+            actionType: "cell_edit",
+            row: r,
+            id: r._id,
+            col: "statusReason",
+            colLabel: getColumnDisplayLabel("statusReason"),
+            oldVal: prevReason,
+            newVal: reason,
+            eventLabel,
+          })
+        );
+      }
+
+      if (resolved.adjustedPrice !== prevAdjusted) {
+        mods[`${r._id}_adjustedPrice`] = prevAdjusted;
+        patch.adjustedPrice = resolved.adjustedPrice;
+        entries.push(
+          buildHistoryEntry({
+            actionType: "cell_edit",
+            row: r,
+            id: r._id,
+            col: "adjustedPrice",
+            colLabel: getColumnDisplayLabel("adjustedPrice"),
+            oldVal: prevAdjusted,
+            newVal: resolved.adjustedPrice,
+            eventLabel,
+          })
+        );
+      }
+
+      pendingItems.push({ original: r, updated, patch, mods, entries });
+    });
+
+    if (pendingItems.length === 0) {
+      setIsHoldModalOpen(false);
+      return;
+    }
+
+    setIsSubmittingHold(true);
+    setHoldReasonError("");
+
+    const updatedMap = new Map(pendingItems.map((i) => [i.updated._id, i.updated]));
+    setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+
+    const failedIds = new Set<number>();
+    const origMap = new Map(pendingItems.map((i) => [i.original._id, i.original]));
+    const okEntries: ActionHistoryEntry[] = [];
+    const okMods: Record<string, string> = {};
+    let okCount = 0;
+    let firstErr = "";
+
+    for (const item of pendingItems) {
+      try {
+        await updateInvoiceFields(item.original._id, item.patch);
+        okEntries.push(...item.entries);
+        Object.assign(okMods, item.mods);
+        okCount += 1;
+      } catch (err: any) {
+        failedIds.add(item.original._id);
+        if (!firstErr) firstErr = err?.message || String(err);
+      }
+    }
+
+    if (failedIds.size > 0) {
+      setInvoices((prev) =>
+        prev.map((r) => (failedIds.has(r._id) ? origMap.get(r._id) || r : r))
+      );
+      showToast(
+        `فشل حفظ تعليق ${failedIds.size} شحنة في القاعدة (تم التراجع): ${firstErr}`
+      );
+    }
+
+    if (Object.keys(okMods).length > 0) {
+      setModifiedCells((prevMod) => {
+        const copy = { ...prevMod };
+        Object.entries(okMods).forEach(([k, v]) => {
+          if (!(k in copy)) copy[k] = v;
+        });
+        return copy;
+      });
+    }
+
+    if (okEntries.length > 0) {
+      setHistory((prev) => [...prev, ...okEntries]);
+    }
+
+    setIsSubmittingHold(false);
+    setIsHoldModalOpen(false);
+    setHoldReasonInput("");
+    if (okCount > 0) {
+      setSelectedRowIds(new Set());
+      showToast(`تم تعليق ${okCount} شحنة وتسجيل السبب في سجل التغييرات`);
+    }
   };
 
   const handleBulkDelete = () => {
@@ -5506,6 +5923,10 @@ export default function App() {
       setPulsingStatCardKey((prev) => (prev === key ? null : key));
     };
 
+    const isDistinct = true;
+    const coreAccent = isDistinct ? "border-r-4 bg-white dark:bg-slate-900/90" : "";
+    const statusAccent = isDistinct ? "border-t-[3px]" : "";
+
     switch (card.key) {
       case "total": {
         const isTotalActive = activeStatTab === "all";
@@ -5520,6 +5941,8 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-blue", isTotalPulsing)} ${
               isTotalActive
                 ? "bg-gradient-to-br from-blue-600 to-blue-700 text-white border-blue-500 shadow-md shadow-blue-500/25"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-blue-600 dark:border-r-blue-500 text-blue-900 dark:text-blue-200 hover:bg-blue-50/70 dark:hover:bg-blue-950/40`
                 : "bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200 hover:bg-blue-100/90 dark:hover:bg-blue-900/55"
             }`}
           >
@@ -5537,17 +5960,21 @@ export default function App() {
           <div
             key="filtered"
             onClick={() => handleInfoCardClick("filtered")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isInfoPulsing)} ${
+            className={`${baseCardClass} ${pulseClass(isDistinct ? "stat-pulse-sky" : "stat-pulse-amber", isInfoPulsing)} ${
               isInfoPulsing
-                ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                ? isDistinct
+                  ? "bg-gradient-to-br from-sky-500 to-sky-600 text-white border-sky-400 shadow-md shadow-sky-500/30"
+                  : "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-sky-500 dark:border-r-sky-400 text-sky-900 dark:text-sky-200 hover:bg-sky-50/70 dark:hover:bg-sky-950/40`
                 : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المطابق للبحث">المطابق للبحث</span>
-              <Search className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
+              <Search className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : isDistinct ? "text-sky-600 dark:text-sky-400" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isInfoPulsing ? "text-white" : "text-amber-950 dark:text-amber-100"}`}>{filteredInvoices.length}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isInfoPulsing ? "text-white" : isDistinct ? "text-sky-950 dark:text-sky-100" : "text-amber-950 dark:text-amber-100"}`}>{filteredInvoices.length}</p>
           </div>
         );
 
@@ -5559,6 +5986,8 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-teal", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-teal-600 to-teal-700 text-white border-teal-400 shadow-md shadow-teal-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-teal-600 dark:border-r-teal-500 text-teal-900 dark:text-teal-200 hover:bg-teal-50/70 dark:hover:bg-teal-950/40`
                 : "bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200 hover:bg-teal-100/90 dark:hover:bg-teal-900/55"
             }`}
           >
@@ -5575,38 +6004,21 @@ export default function App() {
           <div
             key="withoutRep"
             onClick={() => handleFilterCardClick("withoutRep")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-orange", isSelected)} ${
+            className={`${baseCardClass} ${pulseClass(isDistinct ? "stat-pulse-amber" : "stat-pulse-orange", isSelected)} ${
               isSelected
-                ? "bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-400 shadow-md shadow-orange-500/30"
+                ? isDistinct
+                  ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
+                  : "bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-400 shadow-md shadow-orange-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-amber-500 dark:border-r-amber-400 text-amber-900 dark:text-amber-200 hover:bg-amber-50/70 dark:hover:bg-amber-950/40`
                 : "bg-orange-50/90 dark:bg-orange-950/45 border-orange-200 dark:border-orange-800/80 text-orange-900 dark:text-orange-200 hover:bg-orange-100/90 dark:hover:bg-orange-900/55"
             }`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون مندوب">بدون مندوب</span>
-              <UserMinus className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-600 dark:text-orange-400"}`} />
+              <UserMinus className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : isDistinct ? "text-amber-600 dark:text-amber-400" : "text-orange-600 dark:text-orange-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-orange-950 dark:text-orange-100"}`}>{scopedStatCardsStats.withoutRep}</p>
-          </div>
-        );
-
-      case "amount":
-        return (
-          <div
-            key="amount"
-            onClick={() => handleFilterCardClick("amount")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isSelected)} ${
-              isSelected
-                ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
-                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
-            }`}
-          >
-            <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المبلغ الإجمالي">المبلغ الإجمالي</span>
-              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
-            </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(scopedStatCardsStats.totalAmountVal)}>
-              {formatCurrency(scopedStatCardsStats.totalAmountVal)}
-            </p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : isDistinct ? "text-amber-950 dark:text-amber-100" : "text-orange-950 dark:text-orange-100"}`}>{scopedStatCardsStats.withoutRep}</p>
           </div>
         );
 
@@ -5618,6 +6030,8 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-rose", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-rose-600 dark:border-r-rose-500 text-rose-900 dark:text-rose-200 hover:bg-rose-50/70 dark:hover:bg-rose-950/40`
                 : "bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/80 text-rose-900 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/55"
             }`}
           >
@@ -5637,6 +6051,8 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-red", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-red-600 to-red-700 text-white border-red-400 shadow-md shadow-red-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-red-600 dark:border-r-red-500 text-red-900 dark:text-red-200 hover:bg-red-50/70 dark:hover:bg-red-950/40`
                 : "bg-red-50/90 dark:bg-red-950/45 border-red-200 dark:border-red-800/80 text-red-900 dark:text-red-200 hover:bg-red-100/90 dark:hover:bg-red-900/55"
             }`}
           >
@@ -5656,6 +6072,8 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-slate", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-slate-600 to-slate-700 text-white border-slate-400 shadow-md shadow-slate-500/30"
+                : isDistinct
+                ? `${coreAccent} border-slate-200 dark:border-slate-700 border-r-slate-600 dark:border-r-slate-400 text-slate-800 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/70`
                 : "bg-slate-100/95 dark:bg-slate-800/75 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-800"
             }`}
           >
@@ -5674,13 +6092,19 @@ export default function App() {
             onClick={() => handleFilterCardClick("duplicateCode")}
             className={`${baseCardClass} ${
               isSelected
-                ? "animate-stat-card-blink stat-pulse-rose"
+                ? `animate-stat-card-blink ${isDistinct ? "stat-pulse-purple" : "stat-pulse-rose"}`
                 : scopedStatCardsStats.duplicateCodeCount > 0
                 ? "animate-flash-rose"
                 : "hover:-translate-y-0.5"
             } ${
               isSelected
-                ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                ? isDistinct
+                  ? "bg-gradient-to-br from-fuchsia-600 to-purple-700 text-white border-fuchsia-400 shadow-md shadow-fuchsia-500/30"
+                  : "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
+                : isDistinct
+                ? scopedStatCardsStats.duplicateCodeCount > 0
+                  ? `${coreAccent} border-fuchsia-400 dark:border-fuchsia-600 border-r-fuchsia-600 dark:border-r-fuchsia-500 bg-fuchsia-50/90 dark:bg-fuchsia-950/50 text-fuchsia-900 dark:text-fuchsia-200`
+                  : `${coreAccent} border-slate-200 dark:border-slate-700 border-r-fuchsia-600 dark:border-r-fuchsia-500 text-fuchsia-900 dark:text-fuchsia-200 hover:bg-fuchsia-50/70 dark:hover:bg-fuchsia-950/40`
                 : scopedStatCardsStats.duplicateCodeCount > 0
                 ? "bg-rose-100/90 dark:bg-rose-950/60 border-rose-400 dark:border-rose-700 text-rose-900 dark:text-rose-200"
                 : "bg-rose-50/75 dark:bg-rose-950/35 border-rose-200 dark:border-rose-900/70 text-rose-800 dark:text-rose-200 hover:bg-rose-100/85 dark:hover:bg-rose-900/50"
@@ -5689,9 +6113,9 @@ export default function App() {
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="كود مكرر">كود مكرر</span>
-              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
+              <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : isDistinct ? "text-fuchsia-600 dark:text-fuchsia-400" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
-            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : scopedStatCardsStats.duplicateCodeCount > 0 ? "text-rose-800 dark:text-rose-200" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.duplicateCodeCount}</p>
+            <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : isDistinct ? "text-fuchsia-950 dark:text-fuchsia-100" : scopedStatCardsStats.duplicateCodeCount > 0 ? "text-rose-800 dark:text-rose-200" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.duplicateCodeCount}</p>
           </div>
         );
 
@@ -5703,7 +6127,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
-                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
+                : `${statusAccent} bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 ${isDistinct ? "border-t-indigo-600 dark:border-t-indigo-400" : ""} text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5725,7 +6149,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-emerald", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-emerald-600 to-emerald-700 text-white border-emerald-400 shadow-md shadow-emerald-500/30"
-                : "bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/55"
+                : `${statusAccent} bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 ${isDistinct ? "border-t-emerald-600 dark:border-t-emerald-400" : ""} text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5744,7 +6168,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
-                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
+                : `${statusAccent} bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 ${isDistinct ? "border-t-amber-500 dark:border-t-amber-400" : ""} text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5763,7 +6187,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-cyan", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-cyan-600 to-cyan-700 text-white border-cyan-400 shadow-md shadow-cyan-500/30"
-                : "bg-cyan-50/90 dark:bg-cyan-950/45 border-cyan-200 dark:border-cyan-800/80 text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100/90 dark:hover:bg-cyan-900/55"
+                : `${statusAccent} bg-cyan-50/90 dark:bg-cyan-950/45 border-cyan-200 dark:border-cyan-800/80 ${isDistinct ? "border-t-cyan-600 dark:border-t-cyan-400" : ""} text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100/90 dark:hover:bg-cyan-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5789,7 +6213,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-purple", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-purple-600 to-purple-700 text-white border-purple-400 shadow-md shadow-purple-500/30"
-                : "bg-purple-50/90 dark:bg-purple-950/45 border-purple-200 dark:border-purple-800/80 text-purple-900 dark:text-purple-200 hover:bg-purple-100/90 dark:hover:bg-purple-900/55"
+                : `${statusAccent} bg-purple-50/90 dark:bg-purple-950/45 border-purple-200 dark:border-purple-800/80 ${isDistinct ? "border-t-purple-600 dark:border-t-purple-400" : ""} text-purple-900 dark:text-purple-200 hover:bg-purple-100/90 dark:hover:bg-purple-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5808,7 +6232,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-rose", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-rose-600 to-rose-700 text-white border-rose-400 shadow-md shadow-rose-500/30"
-                : "bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/80 text-rose-900 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/55"
+                : `${statusAccent} bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/80 ${isDistinct ? "border-t-rose-600 dark:border-t-rose-400" : ""} text-rose-900 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/55`
             }`}
           >
             <div className="flex justify-between items-start gap-1">
@@ -5827,7 +6251,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-orange", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-400 shadow-md shadow-orange-500/30"
-                : "bg-orange-50/90 dark:bg-orange-950/45 border-orange-200 dark:border-orange-800/80 text-orange-900 dark:text-orange-200 hover:bg-orange-100/90 dark:hover:bg-orange-900/55"
+                : `${statusAccent} bg-orange-50/90 dark:bg-orange-950/45 border-orange-200 dark:border-orange-800/80 ${isDistinct ? "border-t-orange-600 dark:border-t-orange-400" : ""} text-orange-900 dark:text-orange-200 hover:bg-orange-100/90 dark:hover:bg-orange-900/55`
             }`}
             title="عرض شحنات مجاش"
           >
@@ -5847,7 +6271,7 @@ export default function App() {
             className={`${baseCardClass} ${pulseClass("stat-pulse-yellow", isSelected)} ${
               isSelected
                 ? "bg-gradient-to-br from-yellow-500 to-yellow-600 text-white border-yellow-400 shadow-md shadow-yellow-500/30"
-                : "bg-yellow-50/95 dark:bg-yellow-950/45 border-yellow-200 dark:border-yellow-800/80 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-100/90 dark:hover:bg-yellow-900/55"
+                : `${statusAccent} bg-yellow-50/95 dark:bg-yellow-950/45 border-yellow-200 dark:border-yellow-800/80 ${isDistinct ? "border-t-yellow-500 dark:border-t-yellow-400" : ""} text-yellow-900 dark:text-yellow-200 hover:bg-yellow-100/90 dark:hover:bg-yellow-900/55`
             }`}
             title="عرض الشحنات المعلقة"
           >
@@ -5863,13 +6287,17 @@ export default function App() {
         return (
           <div
             key="paid"
-            className={`${staticCardClass} bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-emerald-600 to-teal-700 border-emerald-500/70 text-white shadow-sm"
+                : "bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المدفوع">المدفوع</span>
-              <DollarSign className="w-4 h-4 shrink-0 opacity-90 text-emerald-600 dark:text-emerald-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-emerald-50" : ""}`} title="المدفوع">المدفوع</span>
+              <DollarSign className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-emerald-100" : "text-emerald-600 dark:text-emerald-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-emerald-950 dark:text-emerald-100" title={formatCurrency(visibleStats.paidTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`} title={formatCurrency(visibleStats.paidTotal)}>
               {formatCurrency(visibleStats.paidTotal)}
             </p>
           </div>
@@ -5879,16 +6307,20 @@ export default function App() {
         return (
           <div
             key="repCommission"
-            className={`${staticCardClass} bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/80 text-violet-900 dark:text-violet-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-violet-600 to-purple-700 border-violet-500/70 text-white shadow-sm"
+                : "bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/80 text-violet-900 dark:text-violet-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate">
-                <span className="text-[10px] font-bold uppercase tracking-wider truncate block" title="عمولة المندوب">عمولة المندوب</span>
-                <span className="text-[8.5px] block truncate leading-none text-violet-600/80 dark:text-violet-300/80">المناديب: {visibleStats.visibleRepsCount}</span>
+                <span className={`text-[10px] font-bold uppercase tracking-wider truncate block ${isDistinct ? "text-violet-50" : ""}`} title="عمولة المندوب">عمولة المندوب</span>
+                <span className={`text-[8.5px] block truncate leading-none ${isDistinct ? "text-violet-200" : "text-violet-600/80 dark:text-violet-300/80"}`}>المناديب: {visibleStats.visibleRepsCount}</span>
               </div>
-              <HelpCircle className="w-4 h-4 shrink-0 opacity-90 text-violet-600 dark:text-violet-400" />
+              <HelpCircle className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-violet-100" : "text-violet-600 dark:text-violet-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-violet-950 dark:text-violet-100" title={formatCurrency(visibleStats.repCommissionTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-violet-950 dark:text-violet-100"}`} title={formatCurrency(visibleStats.repCommissionTotal)}>
               {formatCurrency(visibleStats.repCommissionTotal)}
             </p>
           </div>
@@ -5898,13 +6330,17 @@ export default function App() {
         return (
           <div
             key="afterCommission"
-            className={`${staticCardClass} bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/80 text-sky-900 dark:text-sky-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-sky-600 to-blue-700 border-sky-500/70 text-white shadow-sm"
+                : "bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/80 text-sky-900 dark:text-sky-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بعد خصم العمولة">بعد خصم العمولة</span>
-              <Coins className="w-4 h-4 shrink-0 opacity-90 text-sky-600 dark:text-sky-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-sky-50" : ""}`} title="بعد خصم العمولة">بعد خصم العمولة</span>
+              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-sky-100" : "text-sky-600 dark:text-sky-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-sky-950 dark:text-sky-100" title={formatCurrency(visibleStats.afterCommissionTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-sky-950 dark:text-sky-100"}`} title={formatCurrency(visibleStats.afterCommissionTotal)}>
               {formatCurrency(visibleStats.afterCommissionTotal)}
             </p>
           </div>
@@ -5914,13 +6350,17 @@ export default function App() {
         return (
           <div
             key="tawreed"
-            className={`${staticCardClass} bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-amber-600 to-orange-700 border-amber-500/70 text-white shadow-sm"
+                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="التوريد">التوريد</span>
-              <ArrowDownToLine className="w-4 h-4 shrink-0 opacity-90 text-amber-600 dark:text-amber-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-amber-50" : ""}`} title="التوريد">التوريد</span>
+              <ArrowDownToLine className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-amber-100" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-amber-950 dark:text-amber-100" title={formatCurrency(visibleStats.tawreedTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-amber-950 dark:text-amber-100"}`} title={formatCurrency(visibleStats.tawreedTotal)}>
               {formatCurrency(visibleStats.tawreedTotal)}
             </p>
           </div>
@@ -5930,13 +6370,17 @@ export default function App() {
         return (
           <div
             key="amountCol"
-            className={`${staticCardClass} bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-slate-700 to-slate-900 border-slate-600/80 text-white shadow-sm"
+                : "bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المبلغ">المبلغ</span>
-              <Banknote className="w-4 h-4 shrink-0 opacity-90 text-blue-600 dark:text-blue-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-slate-100" : ""}`} title="المبلغ">المبلغ</span>
+              <Banknote className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-slate-200" : "text-blue-600 dark:text-blue-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-blue-950 dark:text-blue-100" title={formatCurrency(visibleStats.amountColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-blue-950 dark:text-blue-100"}`} title={formatCurrency(visibleStats.amountColTotal)}>
               {formatCurrency(visibleStats.amountColTotal)}
             </p>
           </div>
@@ -5946,13 +6390,17 @@ export default function App() {
         return (
           <div
             key="shippingTotal"
-            className={`${staticCardClass} bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-cyan-600 to-teal-700 border-cyan-500/70 text-white shadow-sm"
+                : "bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الشحن">الشحن</span>
-              <Truck className="w-4 h-4 shrink-0 opacity-90 text-teal-600 dark:text-teal-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-cyan-50" : ""}`} title="الشحن">الشحن</span>
+              <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-cyan-100" : "text-teal-600 dark:text-teal-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-teal-950 dark:text-teal-100" title={formatCurrency(visibleStats.shippingColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-teal-950 dark:text-teal-100"}`} title={formatCurrency(visibleStats.shippingColTotal)}>
               {formatCurrency(visibleStats.shippingColTotal)}
             </p>
           </div>
@@ -5962,13 +6410,17 @@ export default function App() {
         return (
           <div
             key="net"
-            className={`${staticCardClass} bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200`}
+            className={`${staticCardClass} ${
+              isDistinct
+                ? "bg-gradient-to-br from-indigo-600 to-violet-800 border-indigo-500/70 text-white shadow-sm"
+                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200"
+            }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الصافي">الصافي</span>
-              <Scale className="w-4 h-4 shrink-0 opacity-90 text-indigo-600 dark:text-indigo-400" />
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-indigo-50" : ""}`} title="الصافي">الصافي</span>
+              <Scale className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-indigo-100" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
-            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-indigo-950 dark:text-indigo-100" title={formatCurrency(visibleStats.netColTotal)}>
+            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(visibleStats.netColTotal)}>
               {formatCurrency(visibleStats.netColTotal)}
             </p>
           </div>
@@ -6409,7 +6861,7 @@ export default function App() {
           <section className="px-4 pt-1.5 flex flex-col gap-1.5 text-slate-900 dark:text-slate-100">
             {/* Pinned Core Stats Group */}
             {generalCards.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-9 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
                 {generalCards.map((card) => renderCardByConfig(card))}
               </div>
             )}
@@ -6433,16 +6885,47 @@ export default function App() {
         );
       })()}
 
+      {/* Top Mouse Drag-Resize Handle (drag up to expand table upward, double-click to reset) */}
+      <div className="px-4 pt-1 shrink-0">
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          onMouseDown={startWorkspaceResize("top")}
+          onDoubleClick={resetWorkspaceHeight}
+          title="اسحب لأعلى لتوسيع جدول الشحنات والفلاتر للأعلى أو لأسفل للتصغير • نقرتين لإعادة الضبط"
+          className={`group h-2.5 w-full rounded-full flex items-center justify-center cursor-ns-resize select-none transition-colors ${
+            isResizingWorkspace
+              ? "bg-blue-500/20"
+              : "hover:bg-blue-500/15"
+          }`}
+        >
+          <span
+            className={`w-16 h-1 rounded-full transition-colors ${
+              isResizingWorkspace
+                ? "bg-blue-600 dark:bg-blue-400"
+                : "bg-slate-300 dark:bg-slate-700 group-hover:bg-blue-500 dark:group-hover:bg-blue-400"
+            }`}
+          />
+        </div>
+      </div>
+
       {/* Main Core Operations Area */}
-      <main className="flex-1 px-4 py-2 flex gap-3 overflow-hidden">
+      <main
+        ref={mainWorkspaceRef}
+        className="px-4 py-1 flex items-stretch gap-3 overflow-hidden shrink-0"
+        style={{
+          height: workspaceHeight !== null ? `${workspaceHeight}px` : "calc(100vh - 220px)",
+          minHeight: "320px",
+        }}
+      >
         
-        {/* Dynamic Filter Sidebar */}
+        {/* Dynamic Filter Sidebar (parallel height to shipments table with internal scrollbar) */}
         <aside 
-          className={`relative z-30 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col transition-all duration-100 ${
+          className={`relative z-30 h-full min-h-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col overflow-hidden transition-all duration-100 ${
             sidebarCollapsed ? "w-0 p-0 overflow-hidden opacity-0 border-none" : "w-80 shrink-0"
           }`}
         >
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between relative">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between relative shrink-0">
             <h3 className="text-sm font-extrabold tracking-tight text-slate-800 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
               <Activity className="w-4 h-4 text-blue-500 shrink-0" />
               <span className="truncate">تصفية سريعة</span>
@@ -6651,7 +7134,7 @@ export default function App() {
           ) : (() => {
             const visibleTabs = sidebarTabsConfig.filter((t) => t.visible);
             return (
-              <div className="p-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="p-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 space-y-1.5 shrink-0">
                 <div className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 px-0.5 flex items-center gap-1.5">
                   <Filter className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>أسماء الفلاتر الجانبية:</span>
@@ -6692,7 +7175,7 @@ export default function App() {
           })()}
 
           {/* Sidebar Search In-List */}
-          <div className="p-3 border-b border-slate-100 dark:border-slate-850">
+          <div className="p-3 border-b border-slate-100 dark:border-slate-850 shrink-0">
             <div className="relative">
               <input
                 type="text"
@@ -6705,8 +7188,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Dynamic Sidebar Items */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {/* Dynamic Sidebar Items (scrollable list parallel to shipments table) */}
+          <div className="sidebar-filters-scroll flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
             {sidebarDataList.length === 0 ? (
               <div className="text-center py-6 text-slate-400 text-xs">لا يوجد بنود مطابقة</div>
             ) : (
@@ -6828,7 +7311,7 @@ export default function App() {
         </aside>
 
         {/* Central Data Workspace Grid */}
-        <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div className="flex-1 h-full min-h-0 flex flex-col min-w-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
           
           {/* Hidden file input (always mounted) */}
           <input
@@ -7260,7 +7743,7 @@ export default function App() {
               {/* Scrollable table container with enlarged visible internal vertical & horizontal scrollbars */}
               <div 
                 ref={tableContainerRef}
-                className="shipments-table-scroll flex-1 overflow-auto relative max-h-[calc(100vh-220px)] min-h-[280px]"
+                className="shipments-table-scroll flex-1 min-h-0 overflow-auto relative"
                 style={{
                   "--col-quick-rep-width": `${quickRepColWidth}px`,
                   ...colConfigs.reduce((acc, col) => {
@@ -7364,11 +7847,20 @@ export default function App() {
                             <div className="relative" data-col-filter-container="true">
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  const isClosing = activeColFilterDropdown === col.key;
                                   setColFilterSearch("");
-                                  setActiveColFilterDropdown(
-                                    activeColFilterDropdown === col.key ? null : col.key
-                                  );
+                                  if (isClosing) {
+                                    activeColFilterBtnRef.current = null;
+                                    setColFilterPopoverStyle(null);
+                                    setActiveColFilterDropdown(null);
+                                  } else {
+                                    activeColFilterBtnRef.current = e.currentTarget;
+                                    setColFilterPopoverStyle(
+                                      computeColFilterPopoverPos(e.currentTarget)
+                                    );
+                                    setActiveColFilterDropdown(col.key);
+                                  }
                                 }}
                                 className={`p-1 rounded hover:bg-emerald-500/60 dark:hover:bg-emerald-600/70 transition-colors cursor-pointer ${
                                   hasFilterApplied ? "text-yellow-300" : "text-white/80 hover:text-white"
@@ -7378,8 +7870,8 @@ export default function App() {
                                 <Columns className="w-3.5 h-3.5" />
                               </button>
 
-                              {/* Dropdown popup portal simulated right on thread */}
-                              {activeColFilterDropdown === col.key && (() => {
+                              {/* Column filter popup rendered in a portal clamped inside the visible table area */}
+                              {activeColFilterDropdown === col.key && colFilterPopoverStyle && (() => {
                                 const allVals = activeColumnFilterMeta.values;
                                 const valCounts = activeColumnFilterMeta.counts;
                                 const currentSelection = colFilters[col.key];
@@ -7402,8 +7894,18 @@ export default function App() {
                                 const isDescActive =
                                   sortConfig?.colKey === col.key && sortConfig.direction === "desc";
 
-                                return (
-                                  <div className="absolute right-0 mt-2 w-64 max-h-[440px] overflow-y-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-30 p-2.5 text-right text-slate-800 dark:text-slate-100 font-sans space-y-2.5">
+                                return createPortal(
+                                  <div
+                                    data-col-filter-container="true"
+                                    dir="rtl"
+                                    style={{
+                                      top: `${colFilterPopoverStyle.top}px`,
+                                      left: `${colFilterPopoverStyle.left}px`,
+                                      width: `${colFilterPopoverStyle.width}px`,
+                                      maxHeight: `${colFilterPopoverStyle.maxHeight}px`,
+                                    }}
+                                    className="fixed overflow-y-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-[95] p-2.5 text-right text-slate-800 dark:text-slate-100 font-sans space-y-2.5"
+                                  >
                                     {/* Section 1: Excel-style Sort */}
                                     <div className="space-y-1 pb-2 border-b border-slate-100 dark:border-slate-800">
                                       <div className="flex items-center justify-between">
@@ -7708,7 +8210,8 @@ export default function App() {
                                       )}
                                     </div>
                                     </div>
-                                  </div>
+                                  </div>,
+                                  document.body
                                 );
                               })()}
                             </div>
@@ -7865,15 +8368,34 @@ export default function App() {
                                 onMouseDown={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  setFillDrag({
+                                  const parentTd = e.currentTarget.parentElement;
+                                  const liveText = parentTd
+                                    ? Array.from(parentTd.childNodes)
+                                        .map((n) => n as ChildNode)
+                                        .filter(
+                                          (n) =>
+                                            !(
+                                              n instanceof HTMLElement &&
+                                              n.hasAttribute("data-fill-handle")
+                                            )
+                                        )
+                                        .map((n) => n.textContent || "")
+                                        .join("")
+                                        .trim()
+                                    : String((row as any)[col.key] || "");
+                                  const nextDrag = {
                                     colKey: col.key,
                                     sourceRowIndex: pageRowIdx,
                                     currentRowIndex: pageRowIdx,
-                                    value: String((row as any)[col.key] || ""),
-                                  });
+                                    value: liveText,
+                                  };
+                                  fillDragRef.current = nextDrag;
+                                  setFillDrag(nextDrag);
                                 }}
-                                title="اسحب لأسفل لتكرار نسخ هذه الخلية (Ctrl+D)"
-                                className="absolute bottom-0 left-0 w-2.5 h-2.5 bg-blue-600 border border-white dark:border-slate-900 rounded-[2px] cursor-crosshair z-10 hover:scale-125 transition-transform"
+                                title="اسحب لأسفل لتكرار نسخ هذه الخلية (أو Ctrl+D)"
+                                className={`absolute bottom-0 left-0 w-3.5 h-3.5 bg-blue-600 border-2 border-white dark:border-slate-900 rounded-[3px] cursor-crosshair z-20 hover:scale-125 transition-transform shadow-sm after:content-[''] after:absolute after:-inset-2 ${
+                                  fillDrag !== null ? "pointer-events-none" : ""
+                                }`}
                               />
                             )}
                           </td>
@@ -7897,6 +8419,40 @@ export default function App() {
 
         </div>
       </main>
+
+      {/* Bottom Mouse Drag-Resize Handle (drag down to expand table & sidebar, up to shrink, double-click to reset) */}
+      <div className="px-4 pb-3 pt-1 shrink-0">
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          onMouseDown={startWorkspaceResize("bottom")}
+          onDoubleClick={resetWorkspaceHeight}
+          title="اسحب لأسفل لتوسيع جدول الشحنات والفلاتر أو لأعلى للتصغير • نقرتين لإعادة الضبط"
+          className={`group h-4 w-full rounded-xl border flex items-center justify-center gap-2 cursor-ns-resize select-none transition-all ${
+            isResizingWorkspace
+              ? "bg-blue-500/15 border-blue-400 dark:border-blue-500 shadow-sm"
+              : "bg-slate-100/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-blue-950/40 dark:hover:border-blue-700"
+          }`}
+        >
+          <GripHorizontal
+            className={`w-4 h-4 transition-colors ${
+              isResizingWorkspace
+                ? "text-blue-600 dark:text-blue-400"
+                : "text-slate-400 dark:text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400"
+            }`}
+          />
+          <span
+            className={`text-[10px] font-bold transition-colors ${
+              isResizingWorkspace
+                ? "text-blue-700 dark:text-blue-300"
+                : "text-slate-500 dark:text-slate-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+            }`}
+          >
+            اسحب بالماوس لتوسيع أو تصغير ارتفاع الجدول
+            {workspaceHeight !== null ? ` (${Math.round(workspaceHeight)}px)` : ""}
+          </span>
+        </div>
+      </div>
       </>
       )}
 
@@ -7927,28 +8483,22 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {/* تعديل المندوب الجماعي */}
+                  {/* تعديل المندوب الجماعي (حسابات المندوبين المسجلين في قاعدة البيانات فقط) */}
                   <div className="flex items-center gap-1.5 font-sans">
                     <span className="text-[11px] text-slate-600 dark:text-slate-300 font-bold">المندوب:</span>
-                    <input
-                      type="text"
-                      list="bulk-selected-reps-list"
-                      placeholder="اختر أو اكتب..."
+                    <RepAccountDropdown
                       value={bulkRepName}
-                      onChange={(e) => setBulkRepName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && hasPendingChange) {
-                          openBulkConfirmPreview("main", bulkRepName, bulkStatusName);
-                        }
-                      }}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg hover:border-blue-400 dark:hover:border-blue-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-36 text-right"
-                      dir="rtl"
+                      onChange={setBulkRepName}
+                      repAccounts={dbRepAccounts}
+                      isLoading={isLoadingDbRepAccounts}
+                      error={dbRepAccountsError}
+                      onRefresh={loadDbRepAccounts}
+                      canCreateRep={canCreateRepAccount}
+                      onOpenCreate={(initialName) =>
+                        setCreateRepModalTarget({ target: "main", initialName })
+                      }
+                      accent="blue"
                     />
-                    <datalist id="bulk-selected-reps-list">
-                      {uniqueReps.map((repName) => (
-                        <option key={repName} value={repName} />
-                      ))}
-                    </datalist>
                   </div>
 
                   <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
@@ -8117,10 +8667,10 @@ export default function App() {
                       type="button"
                       onClick={handleBulkHold}
                       className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:text-amber-300 dark:border-amber-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
-                      title="تعليق الشحنات المحددة (صلاحية المشرف)"
+                      title="تحويل الشحنات المحددة إلى حالة معلق مع كتابة السبب"
                     >
                       <PauseCircle className="w-3.5 h-3.5" />
-                      <span>تعليق</span>
+                      <span>معلق</span>
                     </button>
                   )}
 
@@ -8485,32 +9035,23 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-wrap items-center justify-center gap-2">
-                          {/* تعديل المندوب الجماعي للشحنات المحددة */}
+                          {/* تعديل المندوب الجماعي للشحنات المحددة (حسابات قاعدة البيانات فقط) */}
                           <div className="flex items-center gap-1 font-sans">
                             <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold">المندوب:</span>
-                            <input
-                              type="text"
-                              list="bulk-modal-sel-reps-list"
-                              placeholder="اختر أو اكتب..."
+                            <RepAccountDropdown
                               value={bulkModalSelectedRepInput}
-                              onChange={(e) => setBulkModalSelectedRepInput(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" && hasModalPendingChange) {
-                                  openBulkConfirmPreview(
-                                    "modal",
-                                    bulkModalSelectedRepInput,
-                                    bulkModalSelectedStatusInput
-                                  );
-                                }
-                              }}
-                              className="px-2 py-1 text-xs font-bold bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg hover:border-indigo-400 dark:hover:border-indigo-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 w-32 text-right"
-                              dir="rtl"
+                              onChange={setBulkModalSelectedRepInput}
+                              repAccounts={dbRepAccounts}
+                              isLoading={isLoadingDbRepAccounts}
+                              error={dbRepAccountsError}
+                              onRefresh={loadDbRepAccounts}
+                              canCreateRep={canCreateRepAccount}
+                              onOpenCreate={(initialName) =>
+                                setCreateRepModalTarget({ target: "modal", initialName })
+                              }
+                              accent="indigo"
+                              compact
                             />
-                            <datalist id="bulk-modal-sel-reps-list">
-                              {uniqueReps.map((repName) => (
-                                <option key={repName} value={repName} />
-                              ))}
-                            </datalist>
                           </div>
 
                           <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
@@ -8613,7 +9154,14 @@ export default function App() {
         setQrRepName={setQrRepName}
         setQrSessionActive={setQrSessionActive}
         qrSessionActive={qrSessionActive}
-        uniqueReps={uniqueReps}
+        repAccounts={dbRepAccounts}
+        isLoadingRepAccounts={isLoadingDbRepAccounts}
+        repAccountsError={dbRepAccountsError}
+        onRefreshRepAccounts={loadDbRepAccounts}
+        canCreateRepAccount={canCreateRepAccount}
+        onOpenCreateRep={(initialName) =>
+          setCreateRepModalTarget({ target: "qr", initialName })
+        }
         startVirtualQrSession={startVirtualQrSession}
         qrDataUrl={qrDataUrl}
         copyQrSessionUrlSimulation={copyQrSessionUrlSimulation}
@@ -9041,6 +9589,137 @@ export default function App() {
           if (deleteProgress.remainingRows.length > 0) {
             runVerifiedBulkDelete(deleteProgress.remainingRows);
           }
+        }}
+      />
+
+      {/* Hold Reason Modal (for supervisors clicking "معلق" on selected shipments) */}
+      {isHoldModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[115] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans"
+            dir="rtl"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !isSubmittingHold) {
+                setIsHoldModalOpen(false);
+              }
+            }}
+          >
+            <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <PauseCircle className="w-5 h-5" />
+                  </div>
+                  <div className="leading-tight min-w-0">
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                      تحويل الشحنات إلى «معلق»
+                    </h3>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      سيتم تعليق {selectedRowIds.size.toLocaleString("en-US")} شحنة محددة وتسجيل السبب في سجل التغييرات
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsHoldModalOpen(false)}
+                  disabled={isSubmittingHold}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+                  title="إغلاق"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmBulkHold} className="p-5 space-y-4">
+                {holdReasonError && (
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{holdReasonError}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                    سبب التعليق <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    autoFocus
+                    value={holdReasonInput}
+                    onChange={(e) => {
+                      setHoldReasonInput(e.target.value);
+                      if (holdReasonError) setHoldReasonError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && !isSubmittingHold) {
+                        e.stopPropagation();
+                        setIsHoldModalOpen(false);
+                      }
+                    }}
+                    disabled={isSubmittingHold}
+                    placeholder="اكتب سبب تحويل الشحنات إلى معلق..."
+                    className="w-full px-3 py-2 rounded-xl text-sm font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 resize-none disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="pt-1 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsHoldModalOpen(false)}
+                    disabled={isSubmittingHold}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer disabled:opacity-50"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingHold}
+                    className="px-5 py-2 rounded-xl text-xs font-black bg-amber-600 hover:bg-amber-700 text-white shadow-sm shadow-amber-600/20 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isSubmittingHold ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>جاري الحفظ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="w-3.5 h-3.5" />
+                        <span>تأكيد التعليق وتسجيل السبب</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Quick Create Rep Account Modal (creates real DB login account with role="rep") */}
+      <CreateRepAccountModal
+        isOpen={createRepModalTarget !== null}
+        initialName={createRepModalTarget?.initialName || ""}
+        onClose={() => setCreateRepModalTarget(null)}
+        onCreated={(created) => {
+          const target = createRepModalTarget?.target || "main";
+          setCreateRepModalTarget(null);
+          setDbRepAccounts((prev) => {
+            const exists = prev.some((acc) => String(acc.id) === String(created.id));
+            const next = exists
+              ? prev.map((acc) => (String(acc.id) === String(created.id) ? created : acc))
+              : [...prev, created];
+            return next.sort((a, b) => a.username.localeCompare(b.username, "ar"));
+          });
+          if (target === "modal") {
+            setBulkModalSelectedRepInput(created.username);
+          } else if (target === "qr") {
+            setQrRepName(created.username);
+            setQrError("");
+          } else {
+            setBulkRepName(created.username);
+          }
+          loadDbRepAccounts();
+          showToast(`تم إنشاء حساب المندوب "${created.username}" وتحديده بنجاح`);
         }}
       />
 

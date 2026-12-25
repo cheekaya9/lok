@@ -1,6 +1,8 @@
 import React from "react";
 import { QrCode, X, ArrowUpRight, Smartphone } from "lucide-react";
 import { InvoiceRow } from "../../types";
+import { RepAccountDropdown } from "../ui/RepAccountDropdown";
+import type { UserAccountRow } from "../../utils/accountsApi";
 
 interface QrModalProps {
   isOpen: boolean;
@@ -9,7 +11,12 @@ interface QrModalProps {
   setQrRepName: (name: string) => void;
   setQrSessionActive: (active: boolean) => void;
   qrSessionActive: boolean;
-  uniqueReps: string[];
+  repAccounts: UserAccountRow[];
+  isLoadingRepAccounts: boolean;
+  repAccountsError: string;
+  onRefreshRepAccounts: () => void;
+  canCreateRepAccount: boolean;
+  onOpenCreateRep: (initialName: string) => void;
   startVirtualQrSession: () => void;
   qrDataUrl: string;
   copyQrSessionUrlSimulation: () => void;
@@ -28,7 +35,12 @@ export const QrModal: React.FC<QrModalProps> = ({
   setQrRepName,
   setQrSessionActive,
   qrSessionActive,
-  uniqueReps,
+  repAccounts,
+  isLoadingRepAccounts,
+  repAccountsError,
+  onRefreshRepAccounts,
+  canCreateRepAccount,
+  onOpenCreateRep,
   startVirtualQrSession,
   qrDataUrl,
   copyQrSessionUrlSimulation,
@@ -75,23 +87,24 @@ export const QrModal: React.FC<QrModalProps> = ({
               <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 mb-3">إعداد جلسة المندوب</h4>
               <div className="space-y-3">
                 <div>
-                  <input
-                    type="text"
-                    placeholder="اكتب أو اختر اسم المندوب..."
+                  <RepAccountDropdown
                     value={qrRepName}
-                    onChange={(e) => {
-                      setQrRepName(e.target.value);
+                    onChange={(name) => {
+                      setQrRepName(name);
                       setQrError("");
                     }}
-                    list="qr-reps-list"
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl focus:outline-none dark:text-white"
+                    repAccounts={repAccounts}
+                    isLoading={isLoadingRepAccounts}
+                    error={repAccountsError}
+                    onRefresh={onRefreshRepAccounts}
+                    canCreateRep={canCreateRepAccount}
+                    onOpenCreate={onOpenCreateRep}
+                    placeholder="اختر حساب المندوب..."
+                    accent="emerald"
+                    placement="bottom"
+                    fullWidth
                     disabled={qrSessionActive}
                   />
-                  <datalist id="qr-reps-list">
-                    {uniqueReps.map((rep) => (
-                      <option key={rep} value={rep} />
-                    ))}
-                  </datalist>
                 </div>
 
                 {!qrSessionActive ? (
