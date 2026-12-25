@@ -33,6 +33,7 @@ export interface ExcelUpsertPlan {
   hadMissingCodes: boolean;
   targetDailies: string[];
   styleByConflictKey: Record<string, ImportedRowStyleData>;
+  orderByDaily: Record<string, string[]>;
 }
 
 interface ExcelUpsertModalProps {
@@ -47,7 +48,8 @@ interface ExcelUpsertModalProps {
   onSuccess: (
     targetDailies: string[],
     uploadedCount: number,
-    styleByConflictKey?: Record<string, ImportedRowStyleData>
+    styleByConflictKey?: Record<string, ImportedRowStyleData>,
+    orderByDaily?: Record<string, string[]>
   ) => void;
 }
 
@@ -141,6 +143,8 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
         const preparedDbRows: Record<string, any>[] = [];
         const allValidationIssues: NumericValidationIssue[] = [];
         const styleByConflictKey: Record<string, ImportedRowStyleData> = {};
+        const orderByDaily: Record<string, string[]> = {};
+        const seenOrderCodesByDaily: Record<string, Set<string>> = {};
 
         for (const { row: r, rowNumber, rawIndex } of rowsWithDaily) {
           const rowDaily = r.daily.trim();
@@ -176,6 +180,15 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
           if (issues.length > 0) {
             allValidationIssues.push(...issues);
             continue;
+          }
+
+          if (!orderByDaily[rowDaily]) {
+            orderByDaily[rowDaily] = [];
+            seenOrderCodesByDaily[rowDaily] = new Set<string>();
+          }
+          if (!seenOrderCodesByDaily[rowDaily].has(rowCode)) {
+            seenOrderCodesByDaily[rowDaily].add(rowCode);
+            orderByDaily[rowDaily].push(rowCode);
           }
 
           if (existingDb) {
@@ -268,6 +281,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
           hadMissingCodes,
           targetDailies,
           styleByConflictKey,
+          orderByDaily,
         });
         setTotalCount(preparedDbRows.length);
         setPhase("confirm");
@@ -309,7 +323,12 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
     setUploadedCount(result.uploadedCount);
     setPhase("done");
-    onSuccess(plan.targetDailies, result.uploadedCount, plan.styleByConflictKey);
+    onSuccess(
+      plan.targetDailies,
+      result.uploadedCount,
+      plan.styleByConflictKey,
+      plan.orderByDaily
+    );
   };
 
   useEffect(() => {

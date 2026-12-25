@@ -319,4 +319,37 @@
   background-color: #94a3b8;
 }
 
+/* Draggable modals visual affordance */
+[data-modal-drag-header="true"],
+[data-drag-handle="true"] {
+  cursor: grab;
+}
 
+[data-modal-drag-header="true"]:active,
+[data-drag-handle="true"]:active,
+[data-modal-dragging="true"] [data-modal-drag-header="true"],
+[data-modal-dragging="true"] [data-drag-handle="true"] {
+  cursor: grabbing;
+}
+
+[data-modal-drag-header="true"] button,
+[data-modal-drag-header="true"] a,
+[data-modal-drag-header="true"] input,
+[data-modal-drag-header="true"] select,
+[data-modal-drag-header="true"] textarea,
+[data-modal-drag-header="true"] label,
+[data-drag-handle="true"] button,
+[data-drag-handle="true"] a,
+[data-drag-handle="true"] input,
+[data-drag-handle="true"] select,
+[data-drag-handle="true"] textarea,
+[data-drag-handle="true"] label {
+  cursor: pointer;
+}
+
+[data-modal-drag-header="true"] input,
+[data-modal-drag-header="true"] textarea,
+[data-drag-handle="true"] input,
+[data-drag-handle="true"] textarea {
+  cursor: text;
+}

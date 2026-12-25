@@ -163,6 +163,7 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
             <table className="w-full text-right border-collapse text-xs">
               <thead className="bg-emerald-600 dark:bg-emerald-700 text-white font-bold sticky top-0">
                 <tr>
+                  <th className="px-2 py-2 w-10 text-center">#</th>
                   <th className="px-3 py-2 w-44">الشحنة</th>
                   <th className="px-3 py-2 w-28">العمود</th>
                   <th className="px-3 py-2">قبل التعديل</th>
@@ -176,6 +177,9 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
                     key={`${item.rowId}-${item.fieldLabel}-${idx}`}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                   >
+                    <td className="px-2 py-2 text-center font-mono font-bold text-slate-400 dark:text-slate-500 tabular-nums">
+                      {idx + 1}
+                    </td>
                     <td className="px-3 py-2 font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[180px]" title={item.label}>
                       {item.label}
                     </td>

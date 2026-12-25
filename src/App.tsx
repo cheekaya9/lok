@@ -213,6 +213,187 @@ import type { SheetMetadata } from "./utils/excelImport";
 import type { CellColorStyle, ImportedRowStyleData } from "./utils/excelStyles";
 
 import { isTauriAvailable, exportExcelFilesToDesktop, openExportFolder, invokeTauri } from "./utils/tauriExport";
+import { enableDraggableModals } from "./utils/enableDraggableModals";
+
+const MIN_BULK_PHONE_DIGITS = 4;
+const BULK_MODAL_INITIAL_VISIBLE_ROWS = 200;
+const EXCEL_ROW_ORDER_STORAGE_KEY = "lok_excel_row_order_by_daily";
+
+const readExcelRowOrderMap = (): Record<string, string[]> => {
+  try {
+    const raw = localStorage.getItem(EXCEL_ROW_ORDER_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+};
+
+const saveExcelRowOrderForDailies = (
+  incomingOrderByDaily: Record<string, string[]>,
+  opts: { replaceExisting: boolean }
+) => {
+  try {
+    const current = readExcelRowOrderMap();
+    const next: Record<string, string[]> = { ...current };
+
+    Object.entries(incomingOrderByDaily).forEach(([rawDaily, rawCodes]) => {
+      const daily = rawDaily.trim();
+      if (!daily || !Array.isArray(rawCodes) || rawCodes.length === 0) return;
+
+      const cleanedIncoming: string[] = [];
+      const incomingSeen = new Set<string>();
+      for (const c of rawCodes) {
+        const code = String(c ?? "").trim();
+        if (code && !incomingSeen.has(code)) {
+          incomingSeen.add(code);
+          cleanedIncoming.push(code);
+        }
+      }
+      if (cleanedIncoming.length === 0) return;
+
+      if (opts.replaceExisting || !Array.isArray(next[daily]) || next[daily].length === 0) {
+        next[daily] = cleanedIncoming;
+      } else {
+        const existing = next[daily];
+        const existingSet = new Set(existing);
+        const merged = [...existing];
+        for (const code of cleanedIncoming) {
+          if (!existingSet.has(code)) {
+            existingSet.add(code);
+            merged.push(code);
+          }
+        }
+        next[daily] = merged;
+      }
+    });
+
+    localStorage.setItem(EXCEL_ROW_ORDER_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Non-fatal: ignore localStorage quota or serialization errors
+  }
+};
+
+const sortRowsByExcelOrder = (
+  rows: InvoiceRow[],
+  dailiesOrder?: string[]
+): InvoiceRow[] => {
+  if (rows.length <= 1) return rows;
+  const orderMap = readExcelRowOrderMap();
+
+  const dailyRank = new Map<string, number>();
+  if (dailiesOrder && dailiesOrder.length > 0) {
+    dailiesOrder.forEach((d, idx) => {
+      const trimmed = d.trim();
+      if (trimmed && !dailyRank.has(trimmed)) dailyRank.set(trimmed, idx);
+    });
+  }
+
+  let hasAnySavedOrder = false;
+  const codeRankByDaily = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const daily = (row.daily || "").trim();
+    if (!daily || codeRankByDaily.has(daily)) continue;
+    const savedCodes = orderMap[daily];
+    if (Array.isArray(savedCodes) && savedCodes.length > 0) {
+      hasAnySavedOrder = true;
+      const codeMap = new Map<string, number>();
+      savedCodes.forEach((c, idx) => {
+        if (!codeMap.has(c)) codeMap.set(c, idx);
+      });
+      codeRankByDaily.set(daily, codeMap);
+    } else {
+      codeRankByDaily.set(daily, new Map<string, number>());
+    }
+  }
+
+  if (!hasAnySavedOrder) return rows;
+
+  const indexed = rows.map((row, originalIdx) => {
+    const daily = (row.daily || "").trim();
+    const code = (row.code || "").trim();
+    const dRank = dailyRank.get(daily) ?? Number.MAX_SAFE_INTEGER;
+    const codeMap = codeRankByDaily.get(daily);
+    const cRank = codeMap?.get(code);
+    return {
+      row,
+      originalIdx,
+      dRank,
+      cRank: cRank !== undefined ? cRank : Number.MAX_SAFE_INTEGER,
+    };
+  });
+
+  indexed.sort((a, b) => {
+    if (dailyRank.size > 1 && a.dRank !== b.dRank) return a.dRank - b.dRank;
+    if (a.cRank !== b.cRank) return a.cRank - b.cRank;
+    return a.originalIdx - b.originalIdx;
+  });
+
+  return indexed.map((item) => item.row);
+};
+
+const ARABIC_DIGIT_REGEX = /[\u0660-\u0669\u06f0-\u06f9]/g;
+const NON_DIGIT_REGEX = /[^\d]/g;
+
+const normalizeSearchDigits = (value: string): string => {
+  if (!value) return "";
+  return value
+    .replace(ARABIC_DIGIT_REGEX, (d) => {
+      const code = d.charCodeAt(0);
+      return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+    })
+    .replace(NON_DIGIT_REGEX, "");
+};
+
+const renderHighlightedPhoneFast = (
+  rawPhone: string,
+  sortedDigitTerms: string[]
+): React.ReactNode => {
+  const value = String(rawPhone ?? "").trim();
+  if (!value) return <span className="text-slate-400">-</span>;
+  if (sortedDigitTerms.length === 0) return value;
+
+  const matched = sortedDigitTerms.find((term) => value.includes(term));
+  if (matched) {
+    const rawIdx = value.indexOf(matched);
+    return (
+      <>
+        {value.slice(0, rawIdx)}
+        <mark className="px-0.5 rounded bg-amber-200 dark:bg-amber-800/70 text-amber-950 dark:text-amber-100 font-black">
+          {value.slice(rawIdx, rawIdx + matched.length)}
+        </mark>
+        {value.slice(rawIdx + matched.length)}
+      </>
+    );
+  }
+
+  // Fallback for Arabic-Indic digits or separated formatting (e.g. spaces/dashes)
+  const normValue = value.replace(ARABIC_DIGIT_REGEX, (d) => {
+    const code = d.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  });
+  const matchedNorm = sortedDigitTerms.find((term) => normValue.includes(term));
+  if (matchedNorm) {
+    const rawIdx = normValue.indexOf(matchedNorm);
+    return (
+      <>
+        {value.slice(0, rawIdx)}
+        <mark className="px-0.5 rounded bg-amber-200 dark:bg-amber-800/70 text-amber-950 dark:text-amber-100 font-black">
+          {value.slice(rawIdx, rawIdx + matchedNorm.length)}
+        </mark>
+        {value.slice(rawIdx + matchedNorm.length)}
+      </>
+    );
+  }
+
+  return (
+    <span className="px-1 py-0.5 rounded bg-amber-100/90 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200">
+      {value}
+    </span>
+  );
+};
 
 // Default columns definitions
 const INITIAL_COLUMNS: ColumnConfig[] = [
@@ -1335,12 +1516,36 @@ export default function App() {
   // Bulk update states
   const [isBulkActionChooserOpen, setIsBulkActionChooserOpen] = useState<boolean>(false);
   const [isBulkUpdateModalOpen, setIsBulkUpdateModalOpen] = useState<boolean>(false);
+  const [bulkUpdateMode, setBulkUpdateMode] = useState<"code" | "phone_any" | "other">("code");
   const [bulkUpdateSearchField, setBulkUpdateSearchField] = useState<string>("code");
   const [bulkUpdateInputText, setBulkUpdateInputText] = useState<string>("");
+  const [bulkPhoneSearchTerms, setBulkPhoneSearchTerms] = useState<string[]>([]);
+  const [bulkPhoneCurrentInput, setBulkPhoneCurrentInput] = useState<string>("");
+  const deferredBulkPhoneInput = useDeferredValue(bulkPhoneCurrentInput);
+  const [bulkPhoneInputHint, setBulkPhoneInputHint] = useState<string>("");
+  const [bulkModalVisibleLimit, setBulkModalVisibleLimit] = useState<number>(
+    BULK_MODAL_INITIAL_VISIBLE_ROWS
+  );
+  const bulkPhoneInputRef = useRef<HTMLInputElement | null>(null);
   const [bulkModalRepInput, setBulkModalRepInput] = useState<string>("");
   const [bulkModalSelectedIds, setBulkModalSelectedIds] = useState<Set<number>>(new Set());
   const [bulkModalSelectedRepInput, setBulkModalSelectedRepInput] = useState<string>("");
   const [bulkModalSelectedStatusInput, setBulkModalSelectedStatusInput] = useState<string>("");
+
+  // Independent Daily (active/archived multi-select) & Rep filter states inside Bulk Update modal
+  const [bulkDailyMode, setBulkDailyMode] = useState<DailyArchiveMode>("active");
+  const [bulkSelectedDailies, setBulkSelectedDailies] = useState<string[]>([]);
+  const [bulkLoadedInvoices, setBulkLoadedInvoices] = useState<InvoiceRow[]>([]);
+  const [isBulkDailiesLoading, setIsBulkDailiesLoading] = useState<boolean>(false);
+  const [bulkDailiesError, setBulkDailiesError] = useState<string>("");
+  const [bulkRepFilter, setBulkRepFilter] = useState<string>("");
+  const bulkLoadAbortRef = useRef<AbortController | null>(null);
+  const bulkLoadSeqRef = useRef<number>(0);
+
+  // Enable dragging by mouse on all modal windows in any direction
+  useEffect(() => {
+    return enableDraggableModals();
+  }, []);
 
   // Quick assigning state
   const [quickRepName, setQuickRepName] = useState<string>("");
@@ -1383,7 +1588,7 @@ export default function App() {
     }
   }, [isAuthenticated, activePage, loadDbRepAccounts]);
   const [pendingBulkConfirm, setPendingBulkConfirm] = useState<{
-    target: "main" | "modal";
+    target: "main" | "modal" | "qr";
     repName: string;
     statusName: string;
     items: BulkChangePreviewItem[];
@@ -1477,16 +1682,21 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [cellStyles]);
 
-  // Mobile QR Simulation
+  // Barcode / QR Scanner Modal (rep-free with independent daily scope & Bulk Update-style selection)
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
-  const [qrRepName, setQrRepName] = useState<string>("");
-  const [qrSessionActive, setQrSessionActive] = useState<boolean>(false);
   const [qrScannedRows, setQrScannedRows] = useState<InvoiceRow[]>([]);
-  const [qrCompanionConnected, setQrCompanionConnected] = useState<boolean>(false);
   const [qrError, setQrError] = useState<string>("");
   const [qrSuccess, setQrSuccess] = useState<string>("");
-  const [qrSessionId, setQrSessionId] = useState<string>("");
-  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  const [qrDailyMode, setQrDailyMode] = useState<DailyArchiveMode>("active");
+  const [qrSelectedDailies, setQrSelectedDailies] = useState<string[]>([]);
+  const [qrLoadedInvoices, setQrLoadedInvoices] = useState<InvoiceRow[]>([]);
+  const [isQrDailiesLoading, setIsQrDailiesLoading] = useState<boolean>(false);
+  const [qrDailiesError, setQrDailiesError] = useState<string>("");
+  const qrLoadAbortRef = useRef<AbortController | null>(null);
+  const qrLoadSeqRef = useRef<number>(0);
+  const [qrModalSelectedIds, setQrModalSelectedIds] = useState<Set<number>>(new Set());
+  const [qrModalSelectedRepInput, setQrModalSelectedRepInput] = useState<string>("");
+  const [qrModalSelectedStatusInput, setQrModalSelectedStatusInput] = useState<string>("");
 
   useEffect(() => {
     if (isQrModalOpen && isAuthenticated) {
@@ -1494,91 +1704,155 @@ export default function App() {
     }
   }, [isQrModalOpen, isAuthenticated, loadDbRepAccounts]);
 
-  const simulateMobileScan = useCallback((codeVal: string) => {
-    const cleanCode = String(codeVal || "").trim();
-    if (!cleanCode) return;
+  const isQrSameScopeAsMain = useMemo(() => {
+    if (qrDailyMode !== dailyMode) return false;
+    if (qrSelectedDailies.length !== selectedDailies.length) return false;
+    const mainSet = new Set(selectedDailies);
+    return qrSelectedDailies.every((d) => mainSet.has(d));
+  }, [qrDailyMode, qrSelectedDailies, dailyMode, selectedDailies]);
+
+  // Initialize Barcode modal daily scope to active daily whenever opened
+  useEffect(() => {
+    if (!isQrModalOpen) {
+      qrLoadAbortRef.current?.abort();
+      qrLoadAbortRef.current = null;
+      return;
+    }
+    setQrDailyMode("active");
+    setQrDailiesError("");
     setQrError("");
     setQrSuccess("");
+    setQrModalSelectedIds(new Set());
+    setQrModalSelectedRepInput("");
+    setQrModalSelectedStatusInput("");
+    if (dailyMode === "active" && selectedDailies.length > 0) {
+      setQrSelectedDailies([...selectedDailies]);
+    } else if (dailySummaries.active.length > 0) {
+      setQrSelectedDailies([dailySummaries.active[0].daily]);
+    } else {
+      setQrSelectedDailies([]);
+    }
+  }, [isQrModalOpen]);
 
-    const cleanLower = cleanCode.toLowerCase();
-    const targetRow = invoices.find(
-      (r) =>
-        String(r.code || "").trim().toLowerCase() === cleanLower ||
-        String(r.phone || "").trim() === cleanCode
-    );
+  // Load invoices when Barcode modal selects different dailies or archived mode
+  useEffect(() => {
+    if (!isQrModalOpen) return;
 
-    if (!targetRow) {
-      setQrError(`لم يتم العثور على شحنة بالكود أو الهاتف: ${cleanCode}`);
+    qrLoadAbortRef.current?.abort();
+    qrLoadAbortRef.current = null;
+
+    if (qrSelectedDailies.length === 0) {
+      setQrLoadedInvoices([]);
+      setIsQrDailiesLoading(false);
+      setQrDailiesError("");
       return;
     }
 
-    if (targetRow.rep === qrRepName) {
-      setQrSuccess(`الشحنة مخصصة بالفعل للمندوب ${qrRepName}`);
-      if (!qrScannedRows.some((r) => r._id === targetRow._id)) {
-        setQrScannedRows((prev) => [targetRow, ...prev]);
-      }
+    if (isQrSameScopeAsMain) {
+      setIsQrDailiesLoading(false);
+      setQrDailiesError("");
       return;
     }
 
-    // Optimistically update representative then save to Supabase by id
-    const previousRep = targetRow.rep || "";
-    const previousEvent = targetRow.event || "";
-    const updatedInvoices = invoices.map((r) =>
-      r._id === targetRow._id
-        ? { ...r, rep: qrRepName, employeeName: supervisorNameRef.current, event: "مسح QR" }
-        : r
-    );
-    setInvoices(updatedInvoices);
+    const controller = new AbortController();
+    qrLoadAbortRef.current = controller;
+    const seq = ++qrLoadSeqRef.current;
 
-    updateInvoiceFields(targetRow._id, {
-      rep: qrRepName,
-      employeeName: supervisorNameRef.current,
-      event: "مسح QR",
-    })
-      .then(() => {
-        const newHistoryEntry = buildHistoryEntry({
-          actionType: "qr_assign",
-          row: targetRow,
-          id: targetRow._id,
-          col: "rep",
-          colLabel: "المندوب",
-          oldVal: previousRep,
-          newVal: qrRepName,
-          eventLabel: "مسح QR",
-        });
-        setHistory((prev) => [...prev, newHistoryEntry]);
-        setQrScannedRows((prev) => [{ ...targetRow, rep: qrRepName }, ...prev]);
-        setQrSuccess(`تم بنجاح إسناد الشحنة (${targetRow.customerName}) إلى ${qrRepName}`);
+    setIsQrDailiesLoading(true);
+    setQrDailiesError("");
+
+    fetchInvoicesByDailies(qrSelectedDailies, qrDailyMode, controller.signal)
+      .then((rows) => {
+        if (seq !== qrLoadSeqRef.current || controller.signal.aborted) return;
+        setQrLoadedInvoices(sortRowsByExcelOrder(rows, qrSelectedDailies));
       })
       .catch((err: any) => {
-        setInvoices((prev) =>
-          prev.map((r) =>
-            r._id === targetRow._id
-              ? { ...r, rep: previousRep, event: previousEvent }
-              : r
-          )
-        );
-        setQrError(`فشل حفظ إسناد المندوب في القاعدة: ${err?.message || err}`);
-        showToast(`فشل حفظ إسناد المندوب: ${err?.message || err}`);
+        if (seq !== qrLoadSeqRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+        setQrDailiesError(err?.message || "تعذر تحميل بيانات اليوميات المحددة.");
+        setQrLoadedInvoices([]);
+      })
+      .finally(() => {
+        if (seq === qrLoadSeqRef.current) {
+          setIsQrDailiesLoading(false);
+          qrLoadAbortRef.current = null;
+        }
       });
-  }, [invoices, qrRepName, qrScannedRows, buildHistoryEntry, showToast]);
 
-  const startVirtualQrSession = useCallback(() => {
-    if (!qrRepName.trim()) {
-      setQrError("برجاء تحديد اسم المندوب أولاً لبدء الجلسة.");
-      return;
-    }
-    setQrError("");
-    setQrSuccess("");
-    setQrSessionId("scanner_" + Date.now().toString(36));
-    setQrSessionActive(true);
-    setQrCompanionConnected(true);
-    setQrDataUrl("");
-  }, [qrRepName]);
+    return () => {
+      controller.abort();
+    };
+  }, [isQrModalOpen, qrSelectedDailies, qrDailyMode, isQrSameScopeAsMain]);
 
-  const copyQrSessionUrlSimulation = useCallback(() => {
-    // Kept for prop compatibility (hardware scanner mode does not use a mobile URL)
-  }, []);
+  const qrSourceInvoices = useMemo(() => {
+    if (qrSelectedDailies.length === 0) return [];
+    return isQrSameScopeAsMain ? invoices : qrLoadedInvoices;
+  }, [qrSelectedDailies.length, isQrSameScopeAsMain, invoices, qrLoadedInvoices]);
+
+  const handleQrScanCode = useCallback(
+    (
+      codeVal: string
+    ): { status: "added" | "duplicate" | "not_found" | "no_daily"; count?: number } => {
+      const cleanCode = String(codeVal || "").trim();
+      if (!cleanCode) return { status: "not_found" };
+      setQrError("");
+      setQrSuccess("");
+
+      if (qrSelectedDailies.length === 0) {
+        setQrError("برجاء اختيار يومية واحدة على الأقل من الأعلى قبل المسح.");
+        return { status: "no_daily" };
+      }
+
+      const cleanLower = cleanCode.toLowerCase();
+      const cleanDigits = normalizeSearchDigits(cleanCode);
+
+      const matches = qrSourceInvoices.filter((r) => {
+        const rowCode = String(r.code || "").trim().toLowerCase();
+        if (rowCode && rowCode === cleanLower) return true;
+        const rowPhone = String(r.phone || "").trim();
+        const rowAltPhone = String(r.altPhone || "").trim();
+        if (rowPhone === cleanCode || rowAltPhone === cleanCode) return true;
+        if (cleanDigits.length >= 6) {
+          if (normalizeSearchDigits(rowPhone) === cleanDigits) return true;
+          if (normalizeSearchDigits(rowAltPhone) === cleanDigits) return true;
+        }
+        return false;
+      });
+
+      if (matches.length === 0) {
+        setQrError(`لم يتم العثور على شحنة بالكود أو الهاتف: ${cleanCode}`);
+        return { status: "not_found" };
+      }
+
+      const existingIds = new Set(qrScannedRows.map((r) => r._id));
+      const newRows = matches.filter((r) => !existingIds.has(r._id));
+
+      if (newRows.length === 0) {
+        const first = matches[0];
+        setQrSuccess(
+          matches.length === 1
+            ? `الشحنة (${first.customerName || first.code}) مضافة بالفعل في القائمة`
+            : `الشحنات المطابقة (${matches.length}) مضافة بالفعل في القائمة`
+        );
+        return { status: "duplicate", count: matches.length };
+      }
+
+      setQrScannedRows((prev) => {
+        const seen = new Set(prev.map((r) => r._id));
+        const uniqueNew = newRows.filter((r) => !seen.has(r._id));
+        return uniqueNew.length > 0 ? [...uniqueNew, ...prev] : prev;
+      });
+
+      setQrSuccess(
+        newRows.length === 1
+          ? `تم إضافة الشحنة (${newRows[0].customerName || newRows[0].code})`
+          : `تم العثور على ${newRows.length} شحنة وإضافتها إلى القائمة`
+      );
+      return { status: "added", count: newRows.length };
+    },
+    [qrSelectedDailies.length, qrSourceInvoices, qrScannedRows]
+  );
 
   // File drag context & refs
   // Deferred states for extreme UI responsiveness & zero keystroke lag on large datasets
@@ -1717,13 +1991,14 @@ export default function App() {
         }
 
         setIsDataLoading(true);
-        const rows = await fetchInvoicesByDailies(
+        const fetchedRows = await fetchInvoicesByDailies(
           effectiveDailies,
           opts.mode,
           controller.signal
         );
         if (seq !== loadSeqRef.current || controller.signal.aborted) return null;
 
+        const rows = sortRowsByExcelOrder(fetchedRows, effectiveDailies);
         setInvoices(rows);
         setSelectedRowIds(new Set());
         setModifiedCells({});
@@ -2456,13 +2731,232 @@ export default function App() {
 
   const filteredDeliveryStats = scopedStatCardsStats;
 
+  const addBulkPhoneSearchTerms = useCallback((rawText: string) => {
+    const parts = rawText
+      .split(/[\n,\s\t]+/)
+      .map((val) => val.trim())
+      .filter((val) => val.length > 0);
+    if (parts.length === 0) return false;
+
+    const validParts = parts.filter(
+      (part) => normalizeSearchDigits(part).length >= MIN_BULK_PHONE_DIGITS
+    );
+    if (validParts.length === 0) {
+      setBulkPhoneInputHint(
+        `يرجى إدخال ${MIN_BULK_PHONE_DIGITS} أرقام على الأقل للبحث السريع.`
+      );
+      return false;
+    }
+
+    setBulkPhoneInputHint("");
+    setBulkPhoneSearchTerms((prev) => {
+      const seen = new Set(prev.map((p) => normalizeSearchDigits(p)));
+      const next = [...prev];
+      for (const part of validParts) {
+        const key = normalizeSearchDigits(part);
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(part);
+        }
+      }
+      return next;
+    });
+    return true;
+  }, []);
+
+  const clearBulkUpdateSearch = useCallback(() => {
+    setBulkUpdateInputText("");
+    setBulkPhoneSearchTerms([]);
+    setBulkPhoneCurrentInput("");
+    setBulkPhoneInputHint("");
+    setBulkModalVisibleLimit(BULK_MODAL_INITIAL_VISIBLE_ROWS);
+  }, []);
+
+  const bulkUpdateActiveField =
+    bulkUpdateMode === "code" ? "code" : bulkUpdateSearchField;
+
+  // Check if Bulk Update modal's daily scope matches the main table's already-loaded scope
+  const isBulkSameScopeAsMain = useMemo(() => {
+    if (bulkDailyMode !== dailyMode) return false;
+    if (bulkSelectedDailies.length !== selectedDailies.length) return false;
+    const mainSet = new Set(selectedDailies);
+    return bulkSelectedDailies.every((d) => mainSet.has(d));
+  }, [bulkDailyMode, bulkSelectedDailies, dailyMode, selectedDailies]);
+
+  // Initialize modal daily scope to active daily & rep filter to "all" whenever opened
+  useEffect(() => {
+    if (!isBulkUpdateModalOpen) {
+      bulkLoadAbortRef.current?.abort();
+      bulkLoadAbortRef.current = null;
+      return;
+    }
+    setBulkDailyMode("active");
+    setBulkRepFilter("");
+    setBulkDailiesError("");
+    if (dailyMode === "active" && selectedDailies.length > 0) {
+      setBulkSelectedDailies([...selectedDailies]);
+    } else if (dailySummaries.active.length > 0) {
+      setBulkSelectedDailies([dailySummaries.active[0].daily]);
+    } else {
+      setBulkSelectedDailies([]);
+    }
+  }, [isBulkUpdateModalOpen]);
+
+  // Load invoices when modal selects different dailies or archived mode
+  useEffect(() => {
+    if (!isBulkUpdateModalOpen) return;
+
+    bulkLoadAbortRef.current?.abort();
+    bulkLoadAbortRef.current = null;
+
+    if (bulkSelectedDailies.length === 0) {
+      setBulkLoadedInvoices([]);
+      setIsBulkDailiesLoading(false);
+      setBulkDailiesError("");
+      return;
+    }
+
+    if (isBulkSameScopeAsMain) {
+      setIsBulkDailiesLoading(false);
+      setBulkDailiesError("");
+      return;
+    }
+
+    const controller = new AbortController();
+    bulkLoadAbortRef.current = controller;
+    const seq = ++bulkLoadSeqRef.current;
+
+    setIsBulkDailiesLoading(true);
+    setBulkDailiesError("");
+
+    fetchInvoicesByDailies(bulkSelectedDailies, bulkDailyMode, controller.signal)
+      .then((rows) => {
+        if (seq !== bulkLoadSeqRef.current || controller.signal.aborted) return;
+        setBulkLoadedInvoices(sortRowsByExcelOrder(rows, bulkSelectedDailies));
+      })
+      .catch((err: any) => {
+        if (seq !== bulkLoadSeqRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+        setBulkDailiesError(err?.message || "تعذر تحميل بيانات اليوميات المحددة.");
+        setBulkLoadedInvoices([]);
+      })
+      .finally(() => {
+        if (seq === bulkLoadSeqRef.current) {
+          setIsBulkDailiesLoading(false);
+          bulkLoadAbortRef.current = null;
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isBulkUpdateModalOpen, bulkSelectedDailies, bulkDailyMode, isBulkSameScopeAsMain]);
+
+  // Active source dataset for the Bulk Update modal
+  const bulkSourceInvoices = useMemo(() => {
+    if (bulkSelectedDailies.length === 0) return [];
+    return isBulkSameScopeAsMain ? invoices : bulkLoadedInvoices;
+  }, [bulkSelectedDailies.length, isBulkSameScopeAsMain, invoices, bulkLoadedInvoices]);
+
+  // Available reps inside the selected modal dailies (with counts)
+  const bulkAvailableReps = useMemo(() => {
+    const counts = new Map<string, number>();
+    let withoutRepCount = 0;
+    for (let i = 0; i < bulkSourceInvoices.length; i++) {
+      const repName = (bulkSourceInvoices[i].rep || "").trim();
+      if (!repName) {
+        withoutRepCount++;
+      } else {
+        counts.set(repName, (counts.get(repName) || 0) + 1);
+      }
+    }
+    const items = Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    return { items, withoutRepCount };
+  }, [bulkSourceInvoices]);
+
+  // Reset rep filter if the selected rep doesn't exist in newly loaded dailies
+  useEffect(() => {
+    if (!bulkRepFilter || bulkRepFilter === "__EMPTY__") return;
+    if (isBulkDailiesLoading) return;
+    const stillExists = bulkAvailableReps.items.some((item) => item.name === bulkRepFilter);
+    if (!stillExists) {
+      setBulkRepFilter("");
+    }
+  }, [bulkAvailableReps, bulkRepFilter, isBulkDailiesLoading]);
+
+  // Pre-normalized digit index built ONLY when modal is open in phone mode & source changes
+  const bulkPhoneSearchIndex = useMemo(() => {
+    if (!isBulkUpdateModalOpen || bulkUpdateMode !== "phone_any") return [];
+    const index: Array<{
+      row: InvoiceRow;
+      repTrimmed: string;
+      phoneDigits: string;
+      altPhoneDigits: string;
+    }> = [];
+    for (let i = 0; i < bulkSourceInvoices.length; i++) {
+      const row = bulkSourceInvoices[i];
+      const phoneDigits = normalizeSearchDigits(String(row.phone ?? ""));
+      const altPhoneDigits = normalizeSearchDigits(String(row.altPhone ?? ""));
+      if (phoneDigits || altPhoneDigits) {
+        index.push({
+          row,
+          repTrimmed: (row.rep || "").trim(),
+          phoneDigits,
+          altPhoneDigits,
+        });
+      }
+    }
+    return index;
+  }, [bulkSourceInvoices, isBulkUpdateModalOpen, bulkUpdateMode]);
+
+  // Effective phone search digit terms (committed chips + deferred live query >= 4 digits)
+  const bulkPhoneEffectiveDigitTerms = useMemo(() => {
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    const pushTerm = (raw: string) => {
+      const digits = normalizeSearchDigits(raw);
+      if (digits.length < MIN_BULK_PHONE_DIGITS) return;
+      if (!seen.has(digits)) {
+        seen.add(digits);
+        unique.push(digits);
+      }
+    };
+    for (let i = 0; i < bulkPhoneSearchTerms.length; i++) {
+      pushTerm(bulkPhoneSearchTerms[i]);
+    }
+    if (deferredBulkPhoneInput) {
+      const liveParts = deferredBulkPhoneInput.split(/[\n,\s\t]+/);
+      for (let i = 0; i < liveParts.length; i++) {
+        pushTerm(liveParts[i]);
+      }
+    }
+    return unique;
+  }, [bulkPhoneSearchTerms, deferredBulkPhoneInput]);
+
+  // Pre-sorted longest-first for fast cell highlighting without sorting per row
+  const bulkPhoneHighlightTerms = useMemo(() => {
+    if (bulkPhoneEffectiveDigitTerms.length === 0) return [];
+    return [...bulkPhoneEffectiveDigitTerms].sort((a, b) => b.length - a.length);
+  }, [bulkPhoneEffectiveDigitTerms]);
+
+  const bulkPhoneCurrentDigitsCount = useMemo(
+    () => normalizeSearchDigits(bulkPhoneCurrentInput).length,
+    [bulkPhoneCurrentInput]
+  );
+
   // Split pasted keys for bulk update (preserve spaces for non-code text columns)
   const bulkUpdateParsedValues = useMemo(() => {
+    if (bulkUpdateMode === "phone_any") {
+      return bulkPhoneEffectiveDigitTerms;
+    }
     const isSpaceDelimitedField =
-      bulkUpdateSearchField === "code" ||
-      bulkUpdateSearchField === "m" ||
-      bulkUpdateSearchField === "phone" ||
-      bulkUpdateSearchField === "altPhone";
+      bulkUpdateActiveField === "code" ||
+      bulkUpdateActiveField === "m" ||
+      bulkUpdateActiveField === "phone" ||
+      bulkUpdateActiveField === "altPhone";
     const splitter = isSpaceDelimitedField ? /[\n,\s\t]+/ : /[\n,\t]+/;
     const unique = new Set(
       bulkUpdateInputText
@@ -2471,18 +2965,92 @@ export default function App() {
         .filter((val) => val.length > 0)
     );
     return Array.from(unique);
-  }, [bulkUpdateInputText, bulkUpdateSearchField]);
+  }, [bulkUpdateMode, bulkPhoneEffectiveDigitTerms, bulkUpdateInputText, bulkUpdateActiveField]);
 
-  // Find matched invoices for bulk update across any selected column
+  // Find matched invoices for bulk update (filtered by selected dailies + rep filter + search query)
   const bulkUpdateMatchedInvoices = useMemo(() => {
-    if (bulkUpdateParsedValues.length === 0) return [];
+    if (!isBulkUpdateModalOpen || bulkSelectedDailies.length === 0) return [];
+
+    const hasRepFilter = bulkRepFilter !== "";
+    const matchesRep = (repVal: string) => {
+      if (!hasRepFilter) return true;
+      const trimmed = (repVal || "").trim();
+      return bulkRepFilter === "__EMPTY__" ? trimmed === "" : trimmed === bulkRepFilter;
+    };
+
+    // If user selected a specific rep with no search query, show all shipments for that rep
+    if (bulkUpdateParsedValues.length === 0) {
+      if (!hasRepFilter) return [];
+      return bulkSourceInvoices.filter((row) => matchesRep(row.rep));
+    }
+
+    if (bulkUpdateMode === "phone_any") {
+      const terms = bulkPhoneEffectiveDigitTerms;
+      const termCount = terms.length;
+      if (termCount === 0) {
+        if (!hasRepFilter) return [];
+        return bulkSourceInvoices.filter((row) => matchesRep(row.rep));
+      }
+      const matched: InvoiceRow[] = [];
+      for (let i = 0; i < bulkPhoneSearchIndex.length; i++) {
+        const entry = bulkPhoneSearchIndex[i];
+        if (hasRepFilter) {
+          const isMatchRep =
+            bulkRepFilter === "__EMPTY__"
+              ? entry.repTrimmed === ""
+              : entry.repTrimmed === bulkRepFilter;
+          if (!isMatchRep) continue;
+        }
+        const p = entry.phoneDigits;
+        const ap = entry.altPhoneDigits;
+        for (let j = 0; j < termCount; j++) {
+          const term = terms[j];
+          if ((p && p.includes(term)) || (ap && ap.includes(term))) {
+            matched.push(entry.row);
+            break;
+          }
+        }
+      }
+      return matched;
+    }
+
     const lookupSet = new Set(bulkUpdateParsedValues);
-    return invoices.filter((row) => {
-      const rawVal = (row as unknown as Record<string, unknown>)[bulkUpdateSearchField];
+    return bulkSourceInvoices.filter((row) => {
+      if (!matchesRep(row.rep)) return false;
+      const rawVal = (row as unknown as Record<string, unknown>)[bulkUpdateActiveField];
       const valueToCompare = String(rawVal ?? "").trim();
       return valueToCompare !== "" && lookupSet.has(valueToCompare);
     });
-  }, [invoices, bulkUpdateParsedValues, bulkUpdateSearchField]);
+  }, [
+    isBulkUpdateModalOpen,
+    bulkSelectedDailies.length,
+    bulkSourceInvoices,
+    bulkRepFilter,
+    bulkUpdateMode,
+    bulkUpdateParsedValues,
+    bulkPhoneEffectiveDigitTerms,
+    bulkPhoneSearchIndex,
+    bulkUpdateActiveField,
+  ]);
+
+  const bulkUpdateVisibleInvoices = useMemo(() => {
+    if (bulkUpdateMatchedInvoices.length <= bulkModalVisibleLimit) {
+      return bulkUpdateMatchedInvoices;
+    }
+    return bulkUpdateMatchedInvoices.slice(0, bulkModalVisibleLimit);
+  }, [bulkUpdateMatchedInvoices, bulkModalVisibleLimit]);
+
+  // Reset visible row cap when search query or modal filters change
+  useEffect(() => {
+    setBulkModalVisibleLimit(BULK_MODAL_INITIAL_VISIBLE_ROWS);
+  }, [
+    bulkUpdateMode,
+    bulkPhoneEffectiveDigitTerms,
+    bulkUpdateInputText,
+    bulkRepFilter,
+    bulkSelectedDailies,
+    bulkDailyMode,
+  ]);
 
   // Clear bulkModalSelectedIds and staged inputs when modal closes or matched invoices change
   useEffect(() => {
@@ -3610,12 +4178,14 @@ export default function App() {
     repName: string,
     statusName: string,
     targetIds: Set<number>,
-    priceMap?: Record<number, string>
+    priceMap?: Record<number, string>,
+    sourceRows?: InvoiceRow[]
   ): BulkChangePreviewItem[] => {
     const items: BulkChangePreviewItem[] = [];
     const adjustedLabel = getColumnDisplayLabel("adjustedPrice");
+    const rows = sourceRows || invoices;
 
-    invoices.forEach((r) => {
+    rows.forEach((r) => {
       if (!targetIds.has(r._id)) return;
       const changes: BulkChangePreviewItem["changes"] = [];
 
@@ -3673,7 +4243,7 @@ export default function App() {
   };
 
   const openBulkConfirmPreview = (
-    target: "main" | "modal",
+    target: "main" | "modal" | "qr",
     rawRepName: string,
     rawStatusName: string
   ) => {
@@ -3682,12 +4252,25 @@ export default function App() {
     if (!repName && !statusName) return;
 
     const targetIds = new Set<number>(
-      Array.from(target === "main" ? selectedRowIds : bulkModalSelectedIds)
+      Array.from(
+        target === "main"
+          ? selectedRowIds
+          : target === "qr"
+          ? qrModalSelectedIds
+          : bulkModalSelectedIds
+      )
     );
     if (targetIds.size === 0) return;
 
+    const sourceRows =
+      target === "modal"
+        ? bulkSourceInvoices
+        : target === "qr"
+        ? qrSourceInvoices
+        : invoices;
+
     if (statusName) {
-      const promptRows = invoices.filter((r) => {
+      const promptRows = sourceRows.filter((r) => {
         if (!targetIds.has(r._id)) return false;
         const oldStatus = (r.status || "").trim();
         const prevAdjusted = String(r.adjustedPrice || "").trim();
@@ -3707,7 +4290,7 @@ export default function App() {
           targetStatus: statusName,
           items: buildPricePromptItems(promptRows, statusName),
           onConfirm: (priceByRowId) => {
-            const items = buildBulkPreviewItems(repName, statusName, targetIds, priceByRowId);
+            const items = buildBulkPreviewItems(repName, statusName, targetIds, priceByRowId, sourceRows);
             setPendingBulkConfirm({
               target,
               repName,
@@ -3721,7 +4304,7 @@ export default function App() {
       }
     }
 
-    const items = buildBulkPreviewItems(repName, statusName, targetIds);
+    const items = buildBulkPreviewItems(repName, statusName, targetIds, undefined, sourceRows);
     setPendingBulkConfirm({ target, repName, statusName, items });
   };
 
@@ -3746,9 +4329,20 @@ export default function App() {
         updated: InvoiceRow;
         entries: ActionHistoryEntry[];
       }> = [];
-      const bulkEventLabel = target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي";
+      const bulkEventLabel =
+        target === "modal"
+          ? "تعديل جماعي (أكواد)"
+          : target === "qr"
+          ? "مسح باركود (تحديث)"
+          : "تحديث جماعي";
+      const sourceRows =
+        target === "modal"
+          ? bulkSourceInvoices
+          : target === "qr"
+          ? qrSourceInvoices
+          : invoices;
 
-      invoices.forEach((r) => {
+      sourceRows.forEach((r) => {
         if (!targetIds.has(r._id)) return;
         rowSnapshots.set(r._id, r);
 
@@ -3842,6 +4436,8 @@ export default function App() {
         patch.event =
           target === "modal"
             ? `تعديل جماعي (${eventParts.join(" و")})`
+            : target === "qr"
+            ? `مسح باركود (${eventParts.join(" و")})`
             : `تحديث ${eventParts.join(" و")} جماعي`;
 
         const updated: InvoiceRow = {
@@ -3862,6 +4458,15 @@ export default function App() {
 
       const updatedMap = new Map(pendingPatches.map((p) => [p.id, p.updated]));
       setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+      if (target === "modal" && !isBulkSameScopeAsMain) {
+        setBulkLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+      }
+      if (target === "qr") {
+        if (!isQrSameScopeAsMain) {
+          setQrLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+        }
+        setQrScannedRows((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+      }
 
       const failedIds = new Set<number>();
       let firstErr = "";
@@ -3880,6 +4485,21 @@ export default function App() {
         setInvoices((prev) =>
           prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
         );
+        if (target === "modal" && !isBulkSameScopeAsMain) {
+          setBulkLoadedInvoices((prev) =>
+            prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
+          );
+        }
+        if (target === "qr") {
+          if (!isQrSameScopeAsMain) {
+            setQrLoadedInvoices((prev) =>
+              prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
+            );
+          }
+          setQrScannedRows((prev) =>
+            prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
+          );
+        }
         showToast(
           `فشل تحديث ${failedIds.size} شحنة في القاعدة (تم إرجاع قيمها): ${firstErr}`
         );
@@ -3910,6 +4530,10 @@ export default function App() {
         setSelectedRowIds(new Set());
         setBulkRepName("");
         setBulkStatusName("");
+      } else if (target === "qr") {
+        setQrModalSelectedIds(new Set());
+        setQrModalSelectedRepInput("");
+        setQrModalSelectedStatusInput("");
       } else {
         setBulkModalSelectedIds(new Set());
         setBulkModalSelectedRepInput("");
@@ -6796,120 +7420,6 @@ export default function App() {
 
                   <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
-                  <div ref={toolbarColorPickerRef} className="flex items-center gap-1 shrink-0">
-                    {/* لون تعبئة الخلية */}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenColorPicker(null);
-                          setOpenToolbarColorPicker(openToolbarColorPicker === "bg" ? null : "bg");
-                        }}
-                        className={`p-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                          openToolbarColorPicker === "bg"
-                            ? "bg-amber-50 border-amber-400 text-amber-700 dark:bg-amber-950/50 dark:border-amber-600 dark:text-amber-300"
-                            : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
-                        }`}
-                        title="تغيير لون تعبئة الصف/الخلايا المحددة"
-                        aria-label="تغيير لون الخلية"
-                      >
-                        <PaintBucket className="w-3.5 h-3.5" />
-                      </button>
-                      {openToolbarColorPicker === "bg" && (
-                        <div className="absolute top-full mt-2 left-0 p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 w-48">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">لون تعبئة الخلية</span>
-                            <button
-                              type="button"
-                              onClick={() => applyStyleToSelectedRows({ bg: null })}
-                              className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
-                              title="إزالة اللون"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-6 gap-1.5 mb-2">
-                            {fillSwatches.map((hex) => (
-                              <button
-                                key={hex}
-                                type="button"
-                                onClick={() => applyStyleToSelectedRows({ bg: hex })}
-                                className="w-6 h-6 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
-                                style={{ backgroundColor: hex }}
-                                title={hex}
-                              />
-                            ))}
-                          </div>
-                          <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
-                            <span>لون مخصص</span>
-                            <input
-                              type="color"
-                              defaultValue="#fef9c3"
-                              onChange={(e) => applyStyleToSelectedRows({ bg: e.target.value })}
-                              className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* لون الخط */}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenColorPicker(null);
-                          setOpenToolbarColorPicker(openToolbarColorPicker === "text" ? null : "text");
-                        }}
-                        className={`p-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                          openToolbarColorPicker === "text"
-                            ? "bg-blue-50 border-blue-400 text-blue-700 dark:bg-blue-950/50 dark:border-blue-600 dark:text-blue-300"
-                            : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
-                        }`}
-                        title="تغيير لون الخط للصفوف المحددة"
-                        aria-label="تغيير لون الخط"
-                      >
-                        <Type className="w-3.5 h-3.5" />
-                      </button>
-                      {openToolbarColorPicker === "text" && (
-                        <div className="absolute top-full mt-2 left-0 p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 w-48">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">لون الخط</span>
-                            <button
-                              type="button"
-                              onClick={() => applyStyleToSelectedRows({ color: null })}
-                              className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
-                              title="استعادة لون الخط"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-7 gap-1 mb-2">
-                            {textSwatches.map((hex) => (
-                              <button
-                                key={hex}
-                                type="button"
-                                onClick={() => applyStyleToSelectedRows({ color: hex })}
-                                className="w-5 h-5 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
-                                style={{ backgroundColor: hex }}
-                                title={hex}
-                              />
-                            ))}
-                          </div>
-                          <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
-                            <span>لون مخصص</span>
-                            <input
-                              type="color"
-                              defaultValue="#dc2626"
-                              onChange={(e) => applyStyleToSelectedRows({ color: e.target.value })}
-                              className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
                   <button
                     type="button"
                     onClick={() => setIsStatCardsModalOpen(true)}
@@ -6918,16 +7428,6 @@ export default function App() {
                     aria-label="خيارات ترتيب وعرض كروت الإحصائيات"
                   >
                     <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsColumnsModalOpen(true)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                    title="تنسيق الأعمدة"
-                    aria-label="تنسيق الأعمدة"
-                  >
-                    <Columns className="w-4 h-4" />
                   </button>
 
                   <button
@@ -7512,6 +8012,150 @@ export default function App() {
                 </button>
               </>
             )}
+
+            <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
+
+            {/* أدوات تلوين الخلية والخط وتنسيق الأعمدة بجوار زر التحديث الجماعي */}
+            <div ref={toolbarColorPickerRef} className="flex items-center gap-1.5 shrink-0">
+              {/* لون تعبئة الخلية */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenColorPicker(null);
+                    setOpenToolbarColorPicker(openToolbarColorPicker === "bg" ? null : "bg");
+                  }}
+                  className={`relative px-2 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 shadow-xs ${
+                    openToolbarColorPicker === "bg"
+                      ? "bg-amber-500 border-amber-600 text-white ring-2 ring-amber-400/40 dark:bg-amber-500 dark:border-amber-400"
+                      : "bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100 hover:border-amber-400 dark:bg-amber-950/50 dark:border-amber-700/80 dark:text-amber-300 dark:hover:bg-amber-900/60"
+                  }`}
+                  title="تغيير لون تعبئة الصف/الخلايا المحددة"
+                  aria-label="تغيير لون الخلية"
+                >
+                  <PaintBucket className="w-4 h-4" />
+                  <span
+                    className={`hidden md:inline-block w-2.5 h-1 rounded-full ${
+                      openToolbarColorPicker === "bg" ? "bg-white/90" : "bg-amber-500 dark:bg-amber-400"
+                    }`}
+                  />
+                </button>
+                {openToolbarColorPicker === "bg" && (
+                  <div className="absolute top-full mt-2 right-0 p-2.5 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/70 rounded-xl shadow-xl z-50 w-48">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                        <PaintBucket className="w-3 h-3 text-amber-500" />
+                        لون تعبئة الخلية
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => applyStyleToSelectedRows({ bg: null })}
+                        className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                        title="إزالة اللون"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1.5 mb-2">
+                      {fillSwatches.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => applyStyleToSelectedRows({ bg: hex })}
+                          className="w-6 h-6 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
+                          style={{ backgroundColor: hex }}
+                          title={hex}
+                        />
+                      ))}
+                    </div>
+                    <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                      <span>لون مخصص</span>
+                      <input
+                        type="color"
+                        defaultValue="#fef9c3"
+                        onChange={(e) => applyStyleToSelectedRows({ bg: e.target.value })}
+                        className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* لون الخط */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenColorPicker(null);
+                    setOpenToolbarColorPicker(openToolbarColorPicker === "text" ? null : "text");
+                  }}
+                  className={`relative px-2 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 shadow-xs ${
+                    openToolbarColorPicker === "text"
+                      ? "bg-sky-600 border-sky-700 text-white ring-2 ring-sky-400/40 dark:bg-sky-500 dark:border-sky-400"
+                      : "bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100 hover:border-sky-400 dark:bg-sky-950/50 dark:border-sky-700/80 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                  }`}
+                  title="تغيير لون الخط للصفوف المحددة"
+                  aria-label="تغيير لون الخط"
+                >
+                  <Type className="w-4 h-4" />
+                  <span
+                    className={`hidden md:inline-block w-2.5 h-1 rounded-full ${
+                      openToolbarColorPicker === "text" ? "bg-white/90" : "bg-sky-500 dark:bg-sky-400"
+                    }`}
+                  />
+                </button>
+                {openToolbarColorPicker === "text" && (
+                  <div className="absolute top-full mt-2 right-0 p-2.5 bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800/70 rounded-xl shadow-xl z-50 w-48">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                        <Type className="w-3 h-3 text-sky-500" />
+                        لون الخط
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => applyStyleToSelectedRows({ color: null })}
+                        className="text-[10px] text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                        title="استعادة لون الخط"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1 mb-2">
+                      {textSwatches.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => applyStyleToSelectedRows({ color: hex })}
+                          className="w-5 h-5 rounded-md border border-slate-300 dark:border-slate-600 hover:scale-110 transition-transform cursor-pointer"
+                          style={{ backgroundColor: hex }}
+                          title={hex}
+                        />
+                      ))}
+                    </div>
+                    <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                      <span>لون مخصص</span>
+                      <input
+                        type="color"
+                        defaultValue="#dc2626"
+                        onChange={(e) => applyStyleToSelectedRows({ color: e.target.value })}
+                        className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* تنسيق الأعمدة */}
+              <button
+                type="button"
+                onClick={() => setIsColumnsModalOpen(true)}
+                className="px-2 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700/80 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 hover:border-teal-400 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 transition-all cursor-pointer flex items-center justify-center shadow-xs"
+                title="تنسيق وترتيب الأعمدة"
+                aria-label="تنسيق الأعمدة"
+              >
+                <Columns className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Active Custom Filtering Badges */}
@@ -7859,6 +8503,14 @@ export default function App() {
                         onClick={(e) => e.stopPropagation()}
                         className="w-5 h-5 rounded-md accent-white cursor-pointer align-middle"
                       />
+                    </th>
+
+                    {/* Sequential row number column */}
+                    <th
+                      className="w-12 px-2 py-3 text-center font-bold text-xs text-white bg-emerald-600 dark:bg-emerald-700 border-b border-emerald-500/60 dark:border-emerald-600/60 select-none"
+                      title="ترقيم الصفوف"
+                    >
+                      #
                     </th>
 
                     {/* Standard mapped Excel Columns & Quick Rep action column */}
@@ -8373,6 +9025,14 @@ export default function App() {
                         />
                       </td>
 
+                      {/* Sequential row number */}
+                      <td
+                        className="px-2 py-2 text-center align-middle w-12 font-mono text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-900/50 tabular-nums"
+                        style={rStyle?.bg ? { backgroundColor: rStyle.bg } : undefined}
+                      >
+                        {(currentPage - 1) * rowsPerPage + pageRowIdx + 1}
+                      </td>
+
                       {/* Values & Quick Rep action column */}
                       {colConfigs.map((col) => {
                         if (!col.visible) return null;
@@ -8814,7 +9474,6 @@ export default function App() {
             <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                disabled={invoices.length === 0}
                 onClick={() => {
                   setIsBulkActionChooserOpen(false);
                   setIsQrModalOpen(true);
@@ -8860,7 +9519,10 @@ export default function App() {
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col h-[85vh]">
             {/* Header */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-zinc-100 dark:border-slate-800 flex items-center justify-between">
+            <div
+              data-drag-handle="true"
+              className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-zinc-100 dark:border-slate-800 flex items-center justify-between"
+            >
               <div>
                 <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-1.5 font-sans">
                   <RefreshCw className="w-4 h-4 text-indigo-500 shrink-0 animate-spin-slow" />
@@ -8873,7 +9535,7 @@ export default function App() {
                 title="إغلاق"
                 onClick={() => {
                   setIsBulkUpdateModalOpen(false);
-                  setBulkUpdateInputText("");
+                  clearBulkUpdateSearch();
                 }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -8883,68 +9545,330 @@ export default function App() {
 
             {/* Content Container (Top Controls, Bottom Full-Width Table) */}
             <div className="p-5 flex-1 overflow-y-auto flex flex-col gap-4 h-full">
-              {/* Top Row: Paste area */}
-              <div className="bg-slate-50/55 dark:bg-slate-950/20 p-4 border border-slate-150 dark:border-slate-805 rounded-xl shrink-0 max-w-3xl mx-auto w-full">
-                {/* Column Select Dropdown & Paste Text Area */}
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-                    <label
-                      htmlFor="bulk-update-column-select"
-                      className="text-xs font-extrabold text-slate-700 dark:text-slate-200 shrink-0"
-                    >
-                      المطابقة حسب العمود:
-                    </label>
-                    <div className="relative flex-1">
-                      <select
-                        id="bulk-update-column-select"
-                        value={bulkUpdateSearchField}
-                        onChange={(e) => setBulkUpdateSearchField(e.target.value)}
-                        className="w-full appearance-none pl-8 pr-3 py-2 text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
-                        dir="rtl"
-                      >
-                        {colConfigs
-                          .filter((col) => col.key !== "quickRep")
-                          .map((col) => (
-                            <option key={col.key} value={col.key}>
-                              {col.key === "m" ? "مُعرّف الشحنة (m)" : col.label}
+              {/* Daily Scope Bar (Active/Archived + Multi-Daily Picker + Rep Filter) using existing DailyFilterBar design */}
+              <div className="relative z-30 shrink-0 max-w-4xl mx-auto w-full space-y-2">
+                <DailyFilterBar
+                  mode={bulkDailyMode}
+                  summaries={dailySummaries}
+                  selectedDailies={bulkSelectedDailies}
+                  isLoadingSummaries={isSummariesLoading}
+                  onModeChange={(nextMode) => {
+                    setBulkDailyMode(nextMode);
+                    setBulkRepFilter("");
+                    setBulkDailiesError("");
+                    if (nextMode === "active" && dailySummaries.active.length > 0) {
+                      setBulkSelectedDailies([dailySummaries.active[0].daily]);
+                    } else {
+                      setBulkSelectedDailies([]);
+                    }
+                  }}
+                  onApplyDailies={(nextDailies) => {
+                    const cleaned = Array.from(
+                      new Set(nextDailies.map((d) => d.trim()).filter(Boolean))
+                    );
+                    setBulkSelectedDailies(cleaned);
+                  }}
+                  middle={
+                    <div className="flex items-center gap-2 w-full min-w-[180px]">
+                      <div className="relative flex-1 min-w-[170px]">
+                        <User className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                        <select
+                          aria-label="تصفية حسب المندوب"
+                          value={bulkRepFilter}
+                          onChange={(e) => setBulkRepFilter(e.target.value)}
+                          disabled={bulkSelectedDailies.length === 0 || isBulkDailiesLoading}
+                          className={`w-full appearance-none pr-8 pl-7 py-1.5 text-xs font-extrabold rounded-lg border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/25 disabled:opacity-50 ${
+                            bulkRepFilter
+                              ? "bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200"
+                              : "bg-slate-50 dark:bg-slate-950/60 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                          }`}
+                          dir="rtl"
+                        >
+                          <option value="">
+                            كل المناديب ({bulkSourceInvoices.length.toLocaleString("en-US")})
+                          </option>
+                          {bulkAvailableReps.withoutRepCount > 0 && (
+                            <option value="__EMPTY__">
+                              بدون مندوب ({bulkAvailableReps.withoutRepCount.toLocaleString("en-US")})
+                            </option>
+                          )}
+                          {bulkAvailableReps.items.map((item) => (
+                            <option key={item.name} value={item.name}>
+                              {item.name} ({item.count.toLocaleString("en-US")})
                             </option>
                           ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
+                      </div>
+                      {bulkRepFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setBulkRepFilter("")}
+                          className="p-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer shrink-0"
+                          title="إعادة إلى كل المناديب"
+                          aria-label="إعادة إلى كل المناديب"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                  </div>
+                  }
+                  actions={
+                    isBulkDailiesLoading ? (
+                      <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>جاري التحميل...</span>
+                      </div>
+                    ) : undefined
+                  }
+                />
 
-                  <div className="flex-1 flex flex-col min-h-[90px]">
-                    <textarea
-                      rows={3}
-                      value={bulkUpdateInputText}
-                      onChange={(e) => setBulkUpdateInputText(e.target.value)}
-                      placeholder={
-                        bulkUpdateSearchField === "code"
-                          ? "أمثلة الأكواد:\nTR-2342-99\nTR-1192-23\nTR-4475-10"
-                          : bulkUpdateSearchField === "m"
-                          ? "أمثلة الأرقام:\n1\n2\n3"
-                          : `الصق قيم "${
-                              colConfigs.find((c) => c.key === bulkUpdateSearchField)?.label ||
-                              bulkUpdateSearchField
-                            }" (كل قيمة في سطر أو مفصولة بفاصلة)`
+                {bulkDailiesError && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{bulkDailiesError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Top Row: Mode Switcher + Search Area */}
+              <div className="bg-slate-50/55 dark:bg-slate-950/20 p-4 border border-slate-150 dark:border-slate-805 rounded-xl shrink-0 max-w-4xl mx-auto w-full">
+                {/* Mode Tabs: Shipment Code vs Phone / Alt Phone vs Other Column */}
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkUpdateMode("code");
+                      setBulkUpdateSearchField("code");
+                    }}
+                    className={`flex-1 min-w-[140px] px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      bulkUpdateMode === "code"
+                        ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30"
+                    }`}
+                  >
+                    <Hash className="w-3.5 h-3.5 shrink-0" />
+                    <span>حسب كود الشحنة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkUpdateMode("phone_any");
+                      setTimeout(() => bulkPhoneInputRef.current?.focus(), 20);
+                    }}
+                    className={`flex-1 min-w-[165px] px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      bulkUpdateMode === "phone_any"
+                        ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-300 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30"
+                    }`}
+                  >
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span>حسب الهاتف / هاتف بديل</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkUpdateMode("other");
+                      if (bulkUpdateSearchField === "code") {
+                        setBulkUpdateSearchField("customerName");
                       }
-                      className="w-full h-24 p-2.5 text-xs font-mono bg-white border border-slate-200 dark:bg-slate-950 dark:border-slate-800 rounded-xl leading-relaxed text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-505 font-semibold"
-                      dir={
-                        bulkUpdateSearchField === "code" ||
-                        bulkUpdateSearchField === "m" ||
-                        bulkUpdateSearchField === "phone" ||
-                        bulkUpdateSearchField === "altPhone"
-                          ? "ltr"
-                          : "rtl"
-                      }
-                    />
-                    <div className="mt-1 flex justify-between text-[10px] text-slate-450 dark:text-slate-500 font-bold font-sans">
-                      <span>المدخلات الفريدة المقروءة: {bulkUpdateParsedValues.length}</span>
+                    }}
+                    className={`px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      bulkUpdateMode === "other"
+                        ? "bg-slate-800 dark:bg-slate-200 border-slate-800 dark:border-slate-200 text-white dark:text-slate-900 shadow-sm"
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400"
+                    }`}
+                  >
+                    <Columns className="w-3.5 h-3.5 shrink-0" />
+                    <span>عمود آخر</span>
+                  </button>
+                </div>
+
+                {/* Mode Content */}
+                {bulkUpdateMode === "phone_any" ? (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Phone className="w-4 h-4 text-emerald-500 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          ref={bulkPhoneInputRef}
+                          type="text"
+                          value={bulkPhoneCurrentInput}
+                          onChange={(e) => {
+                            setBulkPhoneCurrentInput(e.target.value);
+                            if (bulkPhoneInputHint) setBulkPhoneInputHint("");
+                          }}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData.getData("text");
+                            if (/[\n,\s\t]/.test(pasted)) {
+                              e.preventDefault();
+                              if (addBulkPhoneSearchTerms(pasted)) {
+                                setBulkPhoneCurrentInput("");
+                              }
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (bulkPhoneCurrentInput.trim()) {
+                                if (addBulkPhoneSearchTerms(bulkPhoneCurrentInput)) {
+                                  setBulkPhoneCurrentInput("");
+                                }
+                              }
+                            } else if (
+                              e.key === "Backspace" &&
+                              !bulkPhoneCurrentInput &&
+                              bulkPhoneSearchTerms.length > 0
+                            ) {
+                              setBulkPhoneSearchTerms((prev) => prev.slice(0, -1));
+                            }
+                          }}
+                          placeholder="اكتب 4 أرقام على الأقل من الهاتف أو البديل ثم Enter..."
+                          dir="ltr"
+                          className="w-full pr-9 pl-3 py-2.5 text-xs font-mono font-bold bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 border border-emerald-300 dark:border-emerald-700/80 rounded-xl placeholder:text-right placeholder:font-sans placeholder:font-semibold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (bulkPhoneCurrentInput.trim()) {
+                            if (addBulkPhoneSearchTerms(bulkPhoneCurrentInput)) {
+                              setBulkPhoneCurrentInput("");
+                            }
+                          }
+                          bulkPhoneInputRef.current?.focus();
+                        }}
+                        disabled={bulkPhoneCurrentDigitsCount < MIN_BULK_PHONE_DIGITS}
+                        className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                        title="إضافة الرقم للبحث عن رقم آخر"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة</span>
+                      </button>
+                    </div>
+
+                    {bulkPhoneInputHint ? (
+                      <p className="text-[10.5px] font-bold text-amber-700 dark:text-amber-400">
+                        {bulkPhoneInputHint}
+                      </p>
+                    ) : bulkPhoneCurrentDigitsCount > 0 &&
+                      bulkPhoneCurrentDigitsCount < MIN_BULK_PHONE_DIGITS ? (
+                      <p className="text-[10.5px] font-bold text-amber-600 dark:text-amber-400">
+                        اكتب {MIN_BULK_PHONE_DIGITS - bulkPhoneCurrentDigitsCount} أرقام أخرى لتظهر النتائج فوراً (الحد الأدنى {MIN_BULK_PHONE_DIGITS} أرقام لتسريع البحث).
+                      </p>
+                    ) : (
+                      <p className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                        تظهر النتائج تلقائياً بعد كتابة {MIN_BULK_PHONE_DIGITS} أرقام من الهاتف أو الهاتف البديل. اضغط Enter لإضافة الرقم والبحث عن رقم آخر.
+                      </p>
+                    )}
+
+                    {bulkPhoneSearchTerms.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+                        {bulkPhoneSearchTerms.map((term, idx) => (
+                          <span
+                            key={`${term}-${idx}`}
+                            dir="ltr"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-mono font-bold"
+                          >
+                            <span>{term}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBulkPhoneSearchTerms((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              aria-label={`إزالة ${term}`}
+                              className="text-emerald-600 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBulkPhoneSearchTerms([]);
+                            setBulkPhoneCurrentInput("");
+                            bulkPhoneInputRef.current?.focus();
+                          }}
+                          className="mr-auto text-[10px] font-black text-rose-600 dark:text-rose-400 hover:underline px-1.5 cursor-pointer"
+                        >
+                          مسح الكل
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="mt-0.5 flex justify-between text-[10px] text-slate-450 dark:text-slate-500 font-bold font-sans">
+                      <span>الأرقام المبحوث عنها: {bulkUpdateParsedValues.length}</span>
                       <span>الشحنات المتطابقة: {bulkUpdateMatchedInvoices.length}</span>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {bulkUpdateMode === "other" && (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+                        <label
+                          htmlFor="bulk-update-column-select"
+                          className="text-xs font-extrabold text-slate-700 dark:text-slate-200 shrink-0"
+                        >
+                          المطابقة حسب العمود:
+                        </label>
+                        <div className="relative flex-1">
+                          <select
+                            id="bulk-update-column-select"
+                            value={bulkUpdateSearchField}
+                            onChange={(e) => setBulkUpdateSearchField(e.target.value)}
+                            className="w-full appearance-none pl-8 pr-3 py-2 text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition cursor-pointer"
+                            dir="rtl"
+                          >
+                            {colConfigs
+                              .filter((col) => col.key !== "quickRep")
+                              .map((col) => (
+                                <option key={col.key} value={col.key}>
+                                  {col.key === "m" ? "مُعرّف الشحنة (m)" : col.label}
+                                </option>
+                              ))}
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex-1 flex flex-col min-h-[90px]">
+                      <textarea
+                        rows={3}
+                        value={bulkUpdateInputText}
+                        onChange={(e) => setBulkUpdateInputText(e.target.value)}
+                        placeholder={
+                          bulkUpdateActiveField === "code"
+                            ? "أمثلة الأكواد:\nTR-2342-99\nTR-1192-23\nTR-4475-10"
+                            : bulkUpdateActiveField === "m"
+                            ? "أمثلة الأرقام:\n1\n2\n3"
+                            : `الصق قيم "${
+                                colConfigs.find((c) => c.key === bulkUpdateActiveField)?.label ||
+                                bulkUpdateActiveField
+                              }" (كل قيمة في سطر أو مفصولة بفاصلة)`
+                        }
+                        className="w-full h-24 p-2.5 text-xs font-mono bg-white border border-slate-200 dark:bg-slate-950 dark:border-slate-800 rounded-xl leading-relaxed text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-505 font-semibold"
+                        dir={
+                          bulkUpdateActiveField === "code" ||
+                          bulkUpdateActiveField === "m" ||
+                          bulkUpdateActiveField === "phone" ||
+                          bulkUpdateActiveField === "altPhone"
+                            ? "ltr"
+                            : "rtl"
+                        }
+                      />
+                      <div className="mt-1 flex justify-between text-[10px] text-slate-450 dark:text-slate-500 font-bold font-sans">
+                        <span>المدخلات الفريدة المقروءة: {bulkUpdateParsedValues.length}</span>
+                        <span>الشحنات المتطابقة: {bulkUpdateMatchedInvoices.length}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Statistics Cards Row */}
@@ -8968,10 +9892,11 @@ export default function App() {
                   <span className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
                     جدول الشحنات المتطابقة: ({bulkUpdateMatchedInvoices.length})
                   </span>
-                  {bulkUpdateMatchedInvoices.length > 0 && (
+                  {(bulkUpdateMatchedInvoices.length > 0 || bulkPhoneSearchTerms.length > 0 || bulkUpdateInputText.length > 0) && (
                     <button
-                      onClick={() => setBulkUpdateInputText("")}
-                      className="text-[10px] font-black text-red-650 dark:text-red-400 hover:underline"
+                      type="button"
+                      onClick={clearBulkUpdateSearch}
+                      className="text-[10px] font-black text-red-650 dark:text-red-400 hover:underline cursor-pointer"
                     >
                       مسح الجدول والبيانات
                     </button>
@@ -8979,11 +9904,31 @@ export default function App() {
                 </div>
 
                 <div className="flex-1 overflow-auto p-2 pb-16">
-                  {bulkUpdateMatchedInvoices.length === 0 ? (
+                  {isBulkDailiesLoading ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center p-6 text-indigo-600 dark:text-indigo-400">
+                      <Loader2 className="w-7 h-7 animate-spin mb-2" />
+                      <p className="text-xs font-black">جاري تحميل شحنات اليوميات المحددة...</p>
+                    </div>
+                  ) : bulkSelectedDailies.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 dark:text-slate-600">
+                      <AlertCircle className="w-8 h-8 opacity-40 mb-2" />
+                      <p className="text-xs font-black">لم يتم اختيار أي يومية.</p>
+                      <p className="text-[10px] mt-1 text-slate-400">
+                        اختر يومية واحدة أو أكثر من قائمة اليوميات في الأعلى ({bulkDailyMode === "archived" ? "مؤرشفة" : "نشطة"}).
+                      </p>
+                    </div>
+                  ) : bulkUpdateMatchedInvoices.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 dark:text-slate-600">
                       <RefreshCw className="w-8 h-8 opacity-20 mb-2 animate-pulse" />
                       <p className="text-xs font-black">الجدول فارغ حالياً.</p>
-                      <p className="text-[10px] mt-1 text-slate-400">قم بلصق قيم العمود المحدد في الأعلى للمطابقة الفورية وعرضها هنا.</p>
+                      <p className="text-[10px] mt-1 text-slate-400">
+                        {bulkUpdateMode === "phone_any"
+                          ? bulkPhoneCurrentDigitsCount > 0 &&
+                            bulkPhoneCurrentDigitsCount < MIN_BULK_PHONE_DIGITS
+                            ? `تم إدخال ${bulkPhoneCurrentDigitsCount} أرقام — اكتب ${MIN_BULK_PHONE_DIGITS - bulkPhoneCurrentDigitsCount} أرقام إضافية لإظهار النتائج بسرعة.`
+                            : `اكتب ${MIN_BULK_PHONE_DIGITS} أرقام على الأقل من الهاتف أو الهاتف البديل واضغط Enter لإضافة رقم آخر، أو اختر مندوباً محدداً.`
+                          : "قم بلصق قيم العمود المحدد في الأعلى أو اختر مندوباً محدداً لعرض الشحنات هنا."}
+                      </p>
                     </div>
                   ) : (
                     <table className="w-full text-right border-collapse text-xs">
@@ -9016,15 +9961,36 @@ export default function App() {
                               className="w-5 h-5 rounded-md accent-white cursor-pointer align-middle"
                             />
                           </th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-10">#</th>
                           <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-12">m</th>
-                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60">العميل</th>
-                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60">كود الشحنة</th>
-                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60">المندوب</th>
-                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60">الحالة</th>
+                          {bulkSelectedDailies.length > 1 && (
+                            <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">اليومية</th>
+                          )}
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">اسم العميل</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الزون</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المنتج</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الهاتف</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">هاتف بديل</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المبلغ</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الراسل</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">كود الشحنة</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المندوب</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الحالة</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">سبب الحالة</th>
+                          <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المدفوع</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900/40">
-                        {bulkUpdateMatchedInvoices.map((inv) => (
+                        {bulkUpdateVisibleInvoices.map((inv, rowIdx) => {
+                          const paidRaw = String(inv.adjustedPrice ?? "").trim();
+                          const unified = getUnifiedStatus(inv.status);
+                          const effectivePaid =
+                            paidRaw !== ""
+                              ? paidRaw
+                              : unified === "تم"
+                              ? String(getEffectivePaidAmount(inv) || "")
+                              : "";
+                          return (
                           <tr
                             key={inv._id}
                             className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 font-medium ${
@@ -9063,10 +10029,52 @@ export default function App() {
                                 className="w-5 h-5 rounded-md accent-indigo-600 focus:ring-2 focus:ring-indigo-500/40 cursor-pointer align-middle"
                               />
                             </td>
-                            <td className="p-2 text-center text-slate-500 font-mono font-bold">{inv.m}</td>
-                            <td className="p-2 font-bold max-w-[120px] truncate" title={inv.customerName}>{inv.customerName}</td>
-                            <td className="p-2 font-mono font-bold text-slate-600 dark:text-slate-300">{inv.code || "-"}</td>
-                            <td className="p-2">
+                            <td className="p-2 text-center text-slate-400 dark:text-slate-500 font-mono font-bold tabular-nums">
+                              {rowIdx + 1}
+                            </td>
+                            <td className="p-2 text-center text-slate-500 font-mono font-bold tabular-nums">{inv.m}</td>
+                            {bulkSelectedDailies.length > 1 && (
+                              <td className="p-2 whitespace-nowrap">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                                    bulkDailyMode === "archived"
+                                      ? "bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300"
+                                      : "bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300"
+                                  }`}
+                                >
+                                  {inv.daily || "-"}
+                                </span>
+                              </td>
+                            )}
+                            <td className="p-2 font-bold max-w-[140px] truncate" title={inv.customerName}>
+                              {inv.customerName || "-"}
+                            </td>
+                            <td className="p-2 max-w-[120px] truncate text-slate-700 dark:text-slate-200" title={inv.zone}>
+                              {inv.zone || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 max-w-[140px] truncate text-slate-700 dark:text-slate-200" title={inv.product}>
+                              {inv.product || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" dir="ltr">
+                              {bulkUpdateMode === "phone_any"
+                                ? renderHighlightedPhoneFast(inv.phone, bulkPhoneHighlightTerms)
+                                : inv.phone || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" dir="ltr">
+                              {bulkUpdateMode === "phone_any"
+                                ? renderHighlightedPhoneFast(inv.altPhone, bulkPhoneHighlightTerms)
+                                : inv.altPhone || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 font-mono font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap tabular-nums">
+                              {inv.amount ? formatCurrency(inv.amount) : <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 max-w-[120px] truncate font-semibold text-blue-700 dark:text-blue-300" title={inv.sender}>
+                              {inv.sender || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 font-mono font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {inv.code || "-"}
+                            </td>
+                            <td className="p-2 whitespace-nowrap">
                               {inv.rep ? (
                                 <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
                                   {inv.rep}
@@ -9075,9 +10083,8 @@ export default function App() {
                                 <span className="text-slate-400 text-[10px]">-</span>
                               )}
                             </td>
-                            <td className="p-2">
+                            <td className="p-2 whitespace-nowrap">
                               {(() => {
-                                const unified = getUnifiedStatus(inv.status);
                                 const badgeClass =
                                   unified === "تم" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-450" :
                                   unified === "تعديل سعر" ? "bg-amber-100 text-amber-800 dark:bg-amber-950/30 dark:text-amber-450" :
@@ -9093,8 +10100,30 @@ export default function App() {
                                 );
                               })()}
                             </td>
+                            <td className="p-2 max-w-[140px] truncate text-slate-600 dark:text-slate-300" title={inv.statusReason}>
+                              {inv.statusReason || <span className="text-slate-400">-</span>}
+                            </td>
+                            <td className="p-2 font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                              {effectivePaid ? formatCurrency(effectivePaid) : <span className="text-slate-400">-</span>}
+                            </td>
                           </tr>
-                        ))}
+                          );
+                        })}
+                        {bulkUpdateMatchedInvoices.length > bulkUpdateVisibleInvoices.length && (
+                          <tr>
+                            <td colSpan={bulkSelectedDailies.length > 1 ? 16 : 15} className="p-3 text-center bg-slate-50/80 dark:bg-slate-900/60">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBulkModalVisibleLimit((prev) => prev + BULK_MODAL_INITIAL_VISIBLE_ROWS)
+                                }
+                                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer transition-colors"
+                              >
+                                عرض المزيد ({(bulkUpdateMatchedInvoices.length - bulkUpdateVisibleInvoices.length).toLocaleString("en-US")} شحنة متبقية)
+                              </button>
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   )}
@@ -9249,16 +10278,75 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* QR companion simulator modal */}
+      {/* Barcode / QR Scanner Modal */}
       {isQrModalOpen && (
         <Suspense fallback={null}>
           <QrModal
             isOpen={isQrModalOpen}
             onClose={() => setIsQrModalOpen(false)}
-            qrRepName={qrRepName}
-            setQrRepName={setQrRepName}
-            setQrSessionActive={setQrSessionActive}
-            qrSessionActive={qrSessionActive}
+            dailyMode={qrDailyMode}
+            dailySummaries={dailySummaries}
+            selectedDailies={qrSelectedDailies}
+            isLoadingSummaries={isSummariesLoading}
+            isLoadingDailies={isQrDailiesLoading}
+            dailiesError={qrDailiesError}
+            loadedInvoicesCount={qrSourceInvoices.length}
+            onDailyModeChange={(nextMode) => {
+              setQrDailyMode(nextMode);
+              setQrDailiesError("");
+              setQrError("");
+              setQrSuccess("");
+              setQrScannedRows([]);
+              setQrModalSelectedIds(new Set());
+              if (nextMode === "active" && dailySummaries.active.length > 0) {
+                setQrSelectedDailies([dailySummaries.active[0].daily]);
+              } else {
+                setQrSelectedDailies([]);
+              }
+            }}
+            onApplyDailies={(nextDailies) => {
+              const cleaned = Array.from(
+                new Set(nextDailies.map((d) => d.trim()).filter(Boolean))
+              );
+              setQrSelectedDailies(cleaned);
+              if (cleaned.length === 0) {
+                setQrModalSelectedIds(new Set());
+              }
+            }}
+            onScanCode={handleQrScanCode}
+            qrError={qrError}
+            setQrError={setQrError}
+            qrSuccess={qrSuccess}
+            setQrSuccess={setQrSuccess}
+            qrScannedRows={qrScannedRows}
+            onRemoveScannedRow={(id) => {
+              setQrScannedRows((prev) => prev.filter((r) => r._id !== id));
+              setQrModalSelectedIds((prev) => {
+                if (!prev.has(id)) return prev;
+                const copy = new Set(prev);
+                copy.delete(id);
+                return copy;
+              });
+            }}
+            onClearScannedRows={() => {
+              setQrScannedRows([]);
+              setQrModalSelectedIds(new Set());
+              setQrError("");
+              setQrSuccess("");
+            }}
+            selectedIds={qrModalSelectedIds}
+            setSelectedIds={setQrModalSelectedIds}
+            selectedRepInput={qrModalSelectedRepInput}
+            setSelectedRepInput={setQrModalSelectedRepInput}
+            selectedStatusInput={qrModalSelectedStatusInput}
+            setSelectedStatusInput={setQrModalSelectedStatusInput}
+            onExecuteSelection={() =>
+              openBulkConfirmPreview(
+                "qr",
+                qrModalSelectedRepInput,
+                qrModalSelectedStatusInput
+              )
+            }
             repAccounts={dbRepAccounts}
             isLoadingRepAccounts={isLoadingDbRepAccounts}
             repAccountsError={dbRepAccountsError}
@@ -9267,15 +10355,11 @@ export default function App() {
             onOpenCreateRep={(initialName) =>
               setCreateRepModalTarget({ target: "qr", initialName })
             }
-            startVirtualQrSession={startVirtualQrSession}
-            qrDataUrl={qrDataUrl}
-            copyQrSessionUrlSimulation={copyQrSessionUrlSimulation}
-            qrCompanionConnected={qrCompanionConnected}
-            simulateMobileScan={simulateMobileScan}
-            qrError={qrError}
-            setQrError={setQrError}
-            qrSuccess={qrSuccess}
-            qrScannedRows={qrScannedRows}
+            pauseScannerKeys={
+              pendingBulkConfirm !== null ||
+              pendingPriceInput !== null ||
+              createRepModalTarget !== null
+            }
           />
         </Suspense>
       )}
@@ -9444,10 +10528,20 @@ export default function App() {
         defaultDaily={pendingUpsert?.defaultDaily || ""}
         currentUsername={employeeName}
         onClose={() => setPendingUpsert(null)}
-        onSuccess={async (targetDailies, count, styleByConflictKey) => {
+        onSuccess={async (targetDailies, count, styleByConflictKey, orderByDaily) => {
           const uploadedDailies = Array.from(
             new Set(targetDailies.map((d) => d.trim()).filter(Boolean))
           );
+          if (orderByDaily && Object.keys(orderByDaily).length > 0) {
+            const isExcelFileImport = Boolean(
+              pendingUpsert?.sourceLabel?.startsWith("ملف إكسل:")
+            );
+            saveExcelRowOrderForDailies(orderByDaily, {
+              replaceExisting: isExcelFileImport,
+            });
+          }
+          setSortConfig(null);
+          setCurrentPage(1);
           setDailyMode("active");
           setSelectedDailies(uploadedDailies);
           persistDailySelection("active", uploadedDailies);
@@ -9510,6 +10604,8 @@ export default function App() {
             title={
               pendingBulkConfirm?.target === "modal"
                 ? "تأكيد التحديث الجماعي للشحنات"
+                : pendingBulkConfirm?.target === "qr"
+                ? "تأكيد تحديث شحنات الباركود المحددة"
                 : "تأكيد تعديل الشحنات المحددة"
             }
             items={pendingBulkConfirm?.items || []}
@@ -9859,7 +10955,7 @@ export default function App() {
           if (target === "modal") {
             setBulkModalSelectedRepInput(created.username);
           } else if (target === "qr") {
-            setQrRepName(created.username);
+            setQrModalSelectedRepInput(created.username);
             setQrError("");
           } else {
             setBulkRepName(created.username);

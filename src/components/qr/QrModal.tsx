@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "motion/react";
 import {
   ScanBarcode,
   X,
@@ -7,39 +8,72 @@ import {
   VolumeX,
   CheckCircle2,
   AlertCircle,
+  Loader2,
+  Check,
+  Search,
+  Trash2,
 } from "lucide-react";
 import { InvoiceRow } from "../../types";
 import { RepAccountDropdown } from "../ui/RepAccountDropdown";
+import { StatusDropdown } from "../ui/StatusDropdown";
+import { DailyFilterBar } from "../filters/DailyFilterBar";
 import type { UserAccountRow } from "../../utils/accountsApi";
+import type { DailyArchiveMode, DailySummaries } from "../../utils/invoicesApi";
+import {
+  formatCurrency,
+  getEffectivePaidAmount,
+  getUnifiedStatus,
+} from "../../utils/helpers";
 
 interface QrModalProps {
   isOpen: boolean;
   onClose: () => void;
-  qrRepName: string;
-  setQrRepName: (name: string) => void;
-  setQrSessionActive: (active: boolean) => void;
-  qrSessionActive: boolean;
+  // Daily scope (mirrors Bulk Update modal)
+  dailyMode: DailyArchiveMode;
+  dailySummaries: DailySummaries;
+  selectedDailies: string[];
+  isLoadingSummaries: boolean;
+  isLoadingDailies: boolean;
+  dailiesError: string;
+  loadedInvoicesCount: number;
+  onDailyModeChange: (nextMode: DailyArchiveMode) => void;
+  onApplyDailies: (nextDailies: string[]) => void;
+  // Scanning
+  onScanCode: (codeVal: string) => {
+    status: "added" | "duplicate" | "not_found" | "no_daily";
+    count?: number;
+  };
+  qrError: string;
+  setQrError: (error: string) => void;
+  qrSuccess: string;
+  setQrSuccess: (msg: string) => void;
+  qrScannedRows: InvoiceRow[];
+  onRemoveScannedRow: (id: number) => void;
+  onClearScannedRows: () => void;
+  // Selection & Bulk Actions (mirrors Bulk Update modal)
+  selectedIds: Set<number>;
+  setSelectedIds: React.Dispatch<React.SetStateAction<Set<number>>>;
+  selectedRepInput: string;
+  setSelectedRepInput: (val: string) => void;
+  selectedStatusInput: string;
+  setSelectedStatusInput: (val: string) => void;
+  onExecuteSelection: () => void;
+  // Rep dropdown data (only used in floating selection action bar)
   repAccounts: UserAccountRow[];
   isLoadingRepAccounts: boolean;
   repAccountsError: string;
   onRefreshRepAccounts: () => void;
   canCreateRepAccount: boolean;
   onOpenCreateRep: (initialName: string) => void;
-  startVirtualQrSession: () => void;
-  qrDataUrl: string;
-  copyQrSessionUrlSimulation: () => void;
-  qrCompanionConnected: boolean;
-  simulateMobileScan: (codeVal: string) => void;
-  qrError: string;
-  setQrError: (error: string) => void;
-  qrSuccess: string;
-  qrScannedRows: InvoiceRow[];
+  // Pause global key capture when a confirmation/child modal is open
+  pauseScannerKeys?: boolean;
 }
 
 function playScannerBeep(kind: "success" | "error") {
   try {
     const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -74,22 +108,37 @@ function playScannerBeep(kind: "success" | "error") {
 export const QrModal: React.FC<QrModalProps> = ({
   isOpen,
   onClose,
-  qrRepName,
-  setQrRepName,
-  setQrSessionActive,
-  qrSessionActive,
+  dailyMode,
+  dailySummaries,
+  selectedDailies,
+  isLoadingSummaries,
+  isLoadingDailies,
+  dailiesError,
+  loadedInvoicesCount,
+  onDailyModeChange,
+  onApplyDailies,
+  onScanCode,
+  qrError,
+  setQrError,
+  qrSuccess,
+  setQrSuccess,
+  qrScannedRows,
+  onRemoveScannedRow,
+  onClearScannedRows,
+  selectedIds,
+  setSelectedIds,
+  selectedRepInput,
+  setSelectedRepInput,
+  selectedStatusInput,
+  setSelectedStatusInput,
+  onExecuteSelection,
   repAccounts,
   isLoadingRepAccounts,
   repAccountsError,
   onRefreshRepAccounts,
   canCreateRepAccount,
   onOpenCreateRep,
-  startVirtualQrSession,
-  simulateMobileScan,
-  qrError,
-  setQrError,
-  qrSuccess,
-  qrScannedRows,
+  pauseScannerKeys = false,
 }) => {
   const scannerInputRef = useRef<HTMLInputElement | null>(null);
   const [scanValue, setScanValue] = useState<string>("");
@@ -101,7 +150,6 @@ export const QrModal: React.FC<QrModalProps> = ({
       return true;
     }
   });
-  const [lastFeedbackKey, setLastFeedbackKey] = useState<string>("");
 
   const focusScannerInput = () => {
     window.setTimeout(() => {
@@ -110,14 +158,13 @@ export const QrModal: React.FC<QrModalProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen) return;
-    if (qrSessionActive) {
-      focusScannerInput();
-    }
-  }, [isOpen, qrSessionActive]);
+    if (!isOpen || pauseScannerKeys) return;
+    focusScannerInput();
+  }, [isOpen, pauseScannerKeys]);
 
+  // Capture hardware USB/Bluetooth barcode scanner bursts automatically
   useEffect(() => {
-    if (!isOpen || !qrSessionActive) return;
+    if (!isOpen || pauseScannerKeys) return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -141,24 +188,7 @@ export const QrModal: React.FC<QrModalProps> = ({
     return () => {
       window.removeEventListener("keydown", handleGlobalKeyDown);
     };
-  }, [isOpen, qrSessionActive]);
-
-  useEffect(() => {
-    if (!soundEnabled || !isOpen || !qrSessionActive) return;
-    if (qrSuccess) {
-      const key = `ok:${qrSuccess}:${qrScannedRows.length}`;
-      if (key !== lastFeedbackKey) {
-        setLastFeedbackKey(key);
-        playScannerBeep("success");
-      }
-    } else if (qrError) {
-      const key = `err:${qrError}`;
-      if (key !== lastFeedbackKey) {
-        setLastFeedbackKey(key);
-        playScannerBeep("error");
-      }
-    }
-  }, [qrSuccess, qrError, qrScannedRows.length, soundEnabled, isOpen, qrSessionActive, lastFeedbackKey]);
+  }, [isOpen, pauseScannerKeys]);
 
   const toggleSound = () => {
     setSoundEnabled((prev) => {
@@ -170,14 +200,15 @@ export const QrModal: React.FC<QrModalProps> = ({
       }
       return next;
     });
-    if (qrSessionActive) focusScannerInput();
+    focusScannerInput();
   };
 
   if (!isOpen) return null;
 
   const handleClose = () => {
-    setQrSessionActive(false);
     setScanValue("");
+    setQrError("");
+    setQrSuccess("");
     onClose();
   };
 
@@ -188,28 +219,90 @@ export const QrModal: React.FC<QrModalProps> = ({
       focusScannerInput();
       return;
     }
-    simulateMobileScan(cleaned);
+    const result = onScanCode(cleaned);
+    if (soundEnabled) {
+      if (result.status === "added" || result.status === "duplicate") {
+        playScannerBeep("success");
+      } else {
+        playScannerBeep("error");
+      }
+    }
     setScanValue("");
     focusScannerInput();
   };
 
+  const allSelected =
+    qrScannedRows.length > 0 && qrScannedRows.every((inv) => selectedIds.has(inv._id));
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(qrScannedRows.map((inv) => inv._id)));
+    }
+  };
+
+  const toggleRowSelection = (id: number) => {
+    setSelectedIds((prev) => {
+      const copy = new Set(prev);
+      if (copy.has(id)) {
+        copy.delete(id);
+      } else {
+        copy.add(id);
+      }
+      return copy;
+    });
+  };
+
+  const hasPendingChange =
+    selectedRepInput.trim() !== "" || selectedStatusInput !== "";
+
   return (
-    <div className="fixed inset-0 bg-black/68 shadow-2xl z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-        <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/40">
-          <div>
-            <h3 className="font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <ScanBarcode className="w-5 h-5 text-emerald-500" />
-              مسح الباركود و QR عبر جهاز الكمبيوتر
-            </h3>
+    <div
+      className="fixed inset-0 bg-black/68 z-50 flex items-center justify-center p-3 sm:p-4"
+      dir="rtl"
+    >
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-6xl h-[90vh] max-h-[90vh] overflow-hidden shadow-2xl flex flex-col">
+        {/* Header */}
+        <div
+          data-modal-drag-header="true"
+          className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/50 shrink-0"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center shrink-0">
+              <ScanBarcode className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                مسح الباركود و QR
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                اختر اليومية ثم امسح الشحنات مباشرة وحدد ما تريد تحديثه جماعياً
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={focusScannerInput}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                isInputFocused
+                  ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                  : "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300"
+              }`}
+              title="اضغط لتفعيل استقبال المسح من الاسكانر"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              <span>{isInputFocused ? "جاهز للمسح" : "اضغط للتفعيل"}</span>
+            </button>
+
             <button
               type="button"
               onClick={toggleSound}
               title={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
               aria-label={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               {soundEnabled ? (
                 <Volume2 className="w-4 h-4 text-emerald-500" />
@@ -217,252 +310,429 @@ export const QrModal: React.FC<QrModalProps> = ({
                 <VolumeX className="w-4 h-4 text-slate-400" />
               )}
             </button>
+
             <button
               type="button"
               onClick={handleClose}
               aria-label="إغلاق"
               title="إغلاق"
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 overflow-y-auto">
-          {/* Setup column */}
-          <div className="md:col-span-4 space-y-4">
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-100 dark:border-slate-800">
-              <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 mb-3">
-                إعداد جلسة المندوب
-              </h4>
-              <div className="space-y-3">
-                <div>
-                  <RepAccountDropdown
-                    value={qrRepName}
-                    onChange={(name) => {
-                      setQrRepName(name);
-                      setQrError("");
-                    }}
-                    repAccounts={repAccounts}
-                    isLoading={isLoadingRepAccounts}
-                    error={repAccountsError}
-                    onRefresh={onRefreshRepAccounts}
-                    canCreateRep={canCreateRepAccount}
-                    onOpenCreate={onOpenCreateRep}
-                    placeholder="اختر حساب المندوب..."
-                    accent="emerald"
-                    placement="bottom"
-                    fullWidth
-                    disabled={qrSessionActive}
-                  />
-                </div>
-
-                {!qrSessionActive ? (
-                  <button
-                    type="button"
-                    onClick={startVirtualQrSession}
-                    className="w-full py-2.5 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition cursor-pointer"
-                  >
-                    بدء جلسة المسح بالاسكانر
-                  </button>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 rounded-xl text-center font-bold text-xs">
-                      الجلسة نشطة ومستعدة للاستقبال
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQrSessionActive(false);
-                        setScanValue("");
-                      }}
-                      className="w-full py-2 bg-rose-600 text-white text-xs font-bold rounded-xl hover:bg-rose-700 transition cursor-pointer"
-                    >
-                      إغلاق الجلسة
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {qrSessionActive && (
-              <div
-                onClick={focusScannerInput}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") focusScannerInput();
-                }}
-                className={`p-4 rounded-2xl border text-center space-y-3 cursor-pointer transition ${
-                  isInputFocused
-                    ? "bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800"
-                    : "bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800"
-                }`}
-              >
-                <div
-                  className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center ${
-                    isInputFocused
-                      ? "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400"
-                      : "bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400"
-                  }`}
-                >
-                  <ScanBarcode className={`w-9 h-9 ${isInputFocused ? "animate-pulse" : ""}`} />
-                </div>
-                <div className="space-y-1">
-                  <p
-                    className={`text-xs font-black ${
-                      isInputFocused
-                        ? "text-emerald-700 dark:text-emerald-300"
-                        : "text-amber-700 dark:text-amber-300"
-                    }`}
-                  >
-                    {isInputFocused
-                      ? "جهاز المسح جاهز للاستقبال"
-                      : "اضغط هنا لتفعيل استقبال المسح"}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                    وجّه قارئ الباركود/QR الموصول بالكمبيوتر نحو الشحنة؛ يتم الحفظ وإسناد المندوب تلقائيًا.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  <span>إجمالي الممسوح:</span>
-                  <span className="font-mono text-emerald-700 dark:text-emerald-400">
-                    {qrScannedRows.length}
+        {/* Body */}
+        <div className="p-4 sm:p-5 flex-1 overflow-y-auto flex flex-col gap-3.5 min-h-0">
+          {/* Daily Scope Bar (Active/Archived + Multi-Daily Picker) */}
+          <div className="relative z-30 shrink-0 max-w-4xl mx-auto w-full space-y-2">
+            <DailyFilterBar
+              mode={dailyMode}
+              summaries={dailySummaries}
+              selectedDailies={selectedDailies}
+              isLoadingSummaries={isLoadingSummaries}
+              onModeChange={onDailyModeChange}
+              onApplyDailies={onApplyDailies}
+              middle={
+                <div className="flex items-center justify-between gap-2 w-full px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  <span className="truncate">
+                    {selectedDailies.length === 0
+                      ? "لم يتم اختيار يومية بعد"
+                      : isLoadingDailies
+                      ? "جاري تحميل شحنات اليوميات..."
+                      : `عدد شحنات النطاق: ${loadedInvoicesCount.toLocaleString("en-US")}`}
                   </span>
                 </div>
+              }
+              actions={
+                isLoadingDailies ? (
+                  <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>جاري التحميل...</span>
+                  </div>
+                ) : undefined
+              }
+            />
+
+            {dailiesError && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{dailiesError}</span>
               </div>
             )}
           </div>
 
-          {/* Scanned & assigned list */}
-          <div className="md:col-span-8 flex flex-col min-h-[300px]">
-            <div className="flex-1 flex flex-col p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-3">
-                <div>
-                  <h4 className="text-xs font-black text-slate-800 dark:text-slate-100">
-                    استقبال قارئ الباركود / QR (USB أو Bluetooth)
-                  </h4>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 font-bold">
-                  <Usb
-                    className={`w-4 h-4 ${
-                      qrSessionActive && isInputFocused
-                        ? "text-emerald-500"
-                        : qrSessionActive
-                        ? "text-amber-500"
-                        : "text-slate-400"
-                    }`}
-                  />
-                  الحالة:{" "}
-                  <span
-                    className={
-                      qrSessionActive && isInputFocused
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : qrSessionActive
-                        ? "text-amber-600 dark:text-amber-400"
-                        : "text-slate-400"
-                    }
-                  >
-                    {!qrSessionActive
-                      ? "غير مفعّلة"
-                      : isInputFocused
-                      ? "جاهز للمسح"
-                      : "في انتظار التركيز"}
-                  </span>
-                </div>
+          {/* Scanner Input Area */}
+          <div className="bg-slate-50/70 dark:bg-slate-950/30 p-3.5 sm:p-4 border border-slate-200/80 dark:border-slate-800 rounded-xl shrink-0 max-w-4xl mx-auto w-full">
+            <label
+              htmlFor="pc-scanner-input"
+              className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 mb-2"
+            >
+              <span className="flex items-center gap-1.5">
+                <ScanBarcode className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                امسح بالاسكانر مباشرة (أو اكتب كود الشحنة / رقم الهاتف واضغط Enter)
+              </span>
+              <span className="font-mono text-[11px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                الممسوح: {qrScannedRows.length.toLocaleString("en-US")}
+              </span>
+            </label>
+
+            <form onSubmit={handleSubmit} className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="pc-scanner-input"
+                  ref={scannerInputRef}
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={scanValue}
+                  onChange={(e) => setScanValue(e.target.value)}
+                  onFocus={() => setIsInputFocused(true)}
+                  onBlur={() => setIsInputFocused(false)}
+                  disabled={selectedDailies.length === 0 || isLoadingDailies}
+                  placeholder={
+                    selectedDailies.length === 0
+                      ? "اختر يومية أولاً من الأعلى..."
+                      : "جاهز لاستقبال القراءة من جهاز الباركود أو الكتابة اليدوية..."
+                  }
+                  className={`w-full pr-9 pl-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border-2 rounded-xl focus:outline-none dark:text-white transition disabled:opacity-60 ${
+                    isInputFocused
+                      ? "border-emerald-500 ring-2 ring-emerald-500/15"
+                      : "border-slate-200 dark:border-slate-800"
+                  }`}
+                />
               </div>
 
-              {qrSessionActive ? (
-                <div className="flex-1 flex flex-col min-h-0">
-                  <div className="mb-4">
-                    <label
-                      htmlFor="pc-scanner-input"
-                      className="text-[11px] font-bold text-slate-500 block mb-1.5"
-                    >
-                      امسح بالاسكانر الآن (أو اكتب كود الشحنة / رقم الهاتف واضغط Enter)
-                    </label>
-                    <form onSubmit={handleSubmit} className="flex gap-2">
-                      <input
-                        id="pc-scanner-input"
-                        ref={scannerInputRef}
-                        type="text"
-                        autoFocus
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={scanValue}
-                        onChange={(e) => setScanValue(e.target.value)}
-                        onFocus={() => setIsInputFocused(true)}
-                        onBlur={() => setIsInputFocused(false)}
-                        placeholder="جاهز لاستقبال القراءة من الجهاز..."
-                        className={`flex-1 px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border-2 rounded-xl focus:outline-none dark:text-white transition ${
-                          isInputFocused
-                            ? "border-emerald-500"
-                            : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
-                      <button
-                        type="submit"
-                        className="px-4 py-2.5 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 transition cursor-pointer"
-                      >
-                        إسناد
-                      </button>
-                    </form>
+              <button
+                type="submit"
+                disabled={selectedDailies.length === 0 || isLoadingDailies}
+                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>إضافة</span>
+              </button>
+            </form>
 
-                    {qrError && (
-                      <div className="mt-2.5 text-xs font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 p-2.5 rounded-xl border border-rose-200 dark:border-rose-900/50 flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{qrError}</span>
-                      </div>
-                    )}
-                    {qrSuccess && (
-                      <div className="mt-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/50 flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>{qrSuccess}</span>
-                      </div>
-                    )}
-                  </div>
+            {qrError && (
+              <div className="mt-2.5 text-xs font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 p-2.5 rounded-xl border border-rose-200 dark:border-rose-900/50 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{qrError}</span>
+              </div>
+            )}
+            {qrSuccess && (
+              <div className="mt-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/50 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{qrSuccess}</span>
+              </div>
+            )}
+          </div>
 
-                  {/* scans stack */}
-                  <div className="flex-1 overflow-y-auto space-y-2 max-h-[300px]">
-                    {qrScannedRows.length === 0 ? (
-                      <div className="text-center py-10 text-slate-400 text-xs">
-                        لا توجد شحنات ممسوحة حتى الآن في هذه الجلسة. وجّه الاسكانر لأول شحنة للبدء.
-                      </div>
-                    ) : (
-                      qrScannedRows.map((row) => (
-                        <div
-                          key={row._id}
-                          className="p-3 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-between text-xs"
-                        >
-                          <div>
-                            <span className="font-extrabold text-slate-800 dark:text-white block">
-                              {row.customerName}
-                            </span>
-                            <span className="text-[10px] text-slate-400 block mt-0.5">
-                              المنطقة: {row.zone} | الهاتف: {row.phone}
-                            </span>
-                          </div>
-                          <div className="text-left">
-                            <span className="font-mono text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-2 py-0.5 rounded-md block">
-                              {row.code}
-                            </span>
-                            <span className="text-[9px] text-amber-600 dark:text-amber-400 block mt-1 font-bold">
-                              تم الإسناد إلى {qrRepName}
-                            </span>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-xs gap-2 py-10 text-center">
-                  <ScanBarcode className="w-10 h-10 text-slate-300 dark:text-slate-700" />
-                  <span>اختر المندوب واضغط «بدء جلسة المسح بالاسكانر» لبدء القراءة من الجهاز.</span>
-                </div>
+          {/* Full-Width Scanned Shipments Table (Mirrors Bulk Update Modal Table & Selection Logic) */}
+          <div className="flex-1 min-h-[260px] flex flex-col border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50 dark:bg-slate-950/20 overflow-hidden relative">
+            <div className="px-3.5 py-2.5 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-2 shrink-0">
+              <span className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                الشحنات الممسوحة: ({qrScannedRows.length.toLocaleString("en-US")})
+                {selectedIds.size > 0 && (
+                  <span className="mr-2 text-indigo-600 dark:text-indigo-400">
+                    • محدد: {selectedIds.size.toLocaleString("en-US")}
+                  </span>
+                )}
+              </span>
+
+              {qrScannedRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearScannedRows}
+                  className="text-[11px] font-black text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>مسح القائمة</span>
+                </button>
               )}
             </div>
+
+            <div className="flex-1 overflow-auto p-2 pb-20">
+              {isLoadingDailies ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-emerald-600 dark:text-emerald-400">
+                  <Loader2 className="w-7 h-7 animate-spin mb-2" />
+                  <p className="text-xs font-black">جاري تحميل شحنات اليوميات المحددة...</p>
+                </div>
+              ) : selectedDailies.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 dark:text-slate-500">
+                  <AlertCircle className="w-8 h-8 opacity-40 mb-2" />
+                  <p className="text-xs font-black">لم يتم اختيار أي يومية.</p>
+                  <p className="text-[11px] mt-1">
+                    اختر يومية واحدة أو أكثر من قائمة اليوميات في الأعلى ({dailyMode === "archived" ? "مؤرشفة" : "نشطة"}).
+                  </p>
+                </div>
+              ) : qrScannedRows.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 dark:text-slate-500 gap-2">
+                  <ScanBarcode className="w-10 h-10 opacity-30" />
+                  <p className="text-xs font-black">لا توجد شحنات ممسوحة حتى الآن.</p>
+                  <p className="text-[11px]">
+                    وجّه قارئ الباركود نحو الشحنة أو اكتب الكود / رقم الهاتف في الأعلى لتظهر هنا.
+                  </p>
+                </div>
+              ) : (
+                <table className="w-full text-right border-collapse text-xs">
+                  <thead className="bg-emerald-600 dark:bg-emerald-700 text-white font-bold sticky top-0 border-b border-emerald-500/60 dark:border-emerald-600/60 z-10">
+                    <tr>
+                      <th
+                        onClick={toggleSelectAll}
+                        className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-14 cursor-pointer"
+                        title="تحديد / إلغاء تحديد الكل"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={toggleSelectAll}
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-5 h-5 rounded-md accent-white cursor-pointer align-middle"
+                        />
+                      </th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-10">#</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-12">m</th>
+                      {selectedDailies.length > 1 && (
+                        <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">اليومية</th>
+                      )}
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">اسم العميل</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الزون</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المنتج</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الهاتف</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">هاتف بديل</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المبلغ</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الراسل</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">كود الشحنة</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المندوب</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">الحالة</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">سبب الحالة</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 whitespace-nowrap">المدفوع</th>
+                      <th className="p-2 border-b border-emerald-500/60 dark:border-emerald-600/60 text-center w-10">حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900/40">
+                    {qrScannedRows.map((inv, rowIdx) => {
+                      const paidRaw = String(inv.adjustedPrice ?? "").trim();
+                      const unified = getUnifiedStatus(inv.status);
+                      const effectivePaid =
+                        paidRaw !== ""
+                          ? paidRaw
+                          : unified === "تم"
+                          ? String(getEffectivePaidAmount(inv) || "")
+                          : "";
+                      const isSelected = selectedIds.has(inv._id);
+                      const badgeClass =
+                        unified === "تم"
+                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400"
+                          : unified === "تعديل سعر"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950/30 dark:text-amber-400"
+                          : unified === "شحن"
+                          ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-950/30 dark:text-cyan-400"
+                          : unified === "الغاء"
+                          ? "bg-rose-100 text-rose-800 dark:bg-rose-950/30 dark:text-rose-400"
+                          : unified === "مؤجل"
+                          ? "bg-purple-100 text-purple-800 dark:bg-purple-950/30 dark:text-purple-400"
+                          : unified === "قيد التوصيل"
+                          ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-400"
+                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
+
+                      return (
+                        <tr
+                          key={inv._id}
+                          className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 font-medium ${
+                            isSelected ? "bg-indigo-50/30 dark:bg-indigo-950/20" : ""
+                          }`}
+                        >
+                          <td
+                            onClick={() => toggleRowSelection(inv._id)}
+                            className="p-2 text-center w-14 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleRowSelection(inv._id)}
+                              onClick={(e) => e.stopPropagation()}
+                              className="w-5 h-5 rounded-md accent-indigo-600 focus:ring-2 focus:ring-indigo-500/40 cursor-pointer align-middle"
+                            />
+                          </td>
+                          <td className="p-2 text-center text-slate-400 dark:text-slate-500 font-mono font-bold tabular-nums">
+                            {rowIdx + 1}
+                          </td>
+                          <td className="p-2 text-center text-slate-500 font-mono font-bold tabular-nums">
+                            {inv.m}
+                          </td>
+                          {selectedDailies.length > 1 && (
+                            <td className="p-2 whitespace-nowrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                                  dailyMode === "archived"
+                                    ? "bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300"
+                                    : "bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300"
+                                }`}
+                              >
+                                {inv.daily || "-"}
+                              </span>
+                            </td>
+                          )}
+                          <td className="p-2 font-bold max-w-[140px] truncate" title={inv.customerName}>
+                            {inv.customerName || "-"}
+                          </td>
+                          <td className="p-2 max-w-[120px] truncate text-slate-700 dark:text-slate-200" title={inv.zone}>
+                            {inv.zone || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 max-w-[140px] truncate text-slate-700 dark:text-slate-200" title={inv.product}>
+                            {inv.product || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" dir="ltr">
+                            {inv.phone || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" dir="ltr">
+                            {inv.altPhone || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap tabular-nums">
+                            {inv.amount ? formatCurrency(inv.amount) : <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 max-w-[120px] truncate font-semibold text-blue-700 dark:text-blue-300" title={inv.sender}>
+                            {inv.sender || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {inv.code || "-"}
+                          </td>
+                          <td className="p-2 whitespace-nowrap">
+                            {inv.rep ? (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                {inv.rep}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            )}
+                          </td>
+                          <td className="p-2 whitespace-nowrap">
+                            <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${badgeClass}`}>
+                              {unified || inv.status || "غير محدد"}
+                            </span>
+                          </td>
+                          <td className="p-2 max-w-[140px] truncate text-slate-600 dark:text-slate-300" title={inv.statusReason}>
+                            {inv.statusReason || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                            {effectivePaid ? formatCurrency(effectivePaid) : <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => onRemoveScannedRow(inv._id)}
+                              title="إزالة من القائمة"
+                              aria-label="إزالة من القائمة"
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Floating Selection Bar inside the Barcode Modal (same logic as Bulk Update) */}
+            <AnimatePresence>
+              {selectedIds.size > 0 && (
+                <div className="absolute bottom-3 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
+                  <motion.div
+                    initial={{ y: 50, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: 50, opacity: 0 }}
+                    transition={{ duration: 0.12 }}
+                    className="pointer-events-auto w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col md:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
+                    dir="rtl"
+                  >
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="min-w-7 h-7 px-2 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-black text-xs tabular-nums">
+                        {selectedIds.size}
+                      </div>
+                      <div className="leading-tight">
+                        <h4 className="text-xs font-black text-slate-900 dark:text-white">
+                          شحنات محددة للتحديث
+                        </h4>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          اختر مندوب أو حالة ثم اضغط تنفيذ
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <div className="flex items-center gap-1 font-sans">
+                        <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold">
+                          المندوب:
+                        </span>
+                        <RepAccountDropdown
+                          value={selectedRepInput}
+                          onChange={setSelectedRepInput}
+                          repAccounts={repAccounts}
+                          isLoading={isLoadingRepAccounts}
+                          error={repAccountsError}
+                          onRefresh={onRefreshRepAccounts}
+                          canCreateRep={canCreateRepAccount}
+                          onOpenCreate={onOpenCreateRep}
+                          accent="indigo"
+                          compact
+                        />
+                      </div>
+
+                      <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                      <div className="flex items-center gap-1 font-sans">
+                        <span className="text-[10.5px] text-slate-600 dark:text-slate-300 font-bold">
+                          الحالة:
+                        </span>
+                        <StatusDropdown
+                          value={selectedStatusInput}
+                          onChange={setSelectedStatusInput}
+                          accent="indigo"
+                          compact
+                        />
+                      </div>
+
+                      <AnimatePresence>
+                        {hasPendingChange && (
+                          <motion.button
+                            initial={{ scale: 0.9, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.9, opacity: 0 }}
+                            transition={{ duration: 0.1 }}
+                            type="button"
+                            onClick={onExecuteSelection}
+                            className="px-3.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black rounded-lg shadow-sm shadow-emerald-600/20 transition-all flex items-center gap-1 cursor-pointer"
+                            title="معاينة التعديلات قبل وبعد وتنفيذها"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>تنفيذ</span>
+                          </motion.button>
+                        )}
+                      </AnimatePresence>
+
+                      <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        aria-label="الغاء التحديد"
+                        title="الغاء التحديد"
+                        className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </motion.div>
+                </div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
