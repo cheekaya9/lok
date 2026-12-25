@@ -8,7 +8,6 @@ import {
   Download,
   Save,
   Plus,
-  Undo2,
   RefreshCw,
   History,
   QrCode,
@@ -70,7 +69,9 @@ import {
   Eye,
   EyeOff,
   Lock,
-  Loader2
+  Loader2,
+  Wifi,
+  WifiOff
 } from "lucide-react";
 
 import { InvoiceRow, ActionHistoryEntry, HistoryActionType, ColumnConfig } from "./types";
@@ -103,6 +104,11 @@ import {
   EditConfirmChangeItem,
   PendingTableEditConfirm,
 } from "./components/dialogs/EditConfirmModal";
+import {
+  PriceInputModal,
+  PendingPriceInputState,
+  PriceInputModalItem,
+} from "./components/dialogs/PriceInputModal";
 import {
   DeleteProgressModal,
   DeleteProgressState,
@@ -143,7 +149,11 @@ import {
   formatHistoryEntryDate,
   formatHistoryEntryTime,
   UNIFIED_STATUSES,
-  getUnifiedStatus
+  getUnifiedStatus,
+  getEffectivePaidAmount,
+  getInitialSuggestedPrice,
+  isPricePromptStatus,
+  resolveAdjustedPrice
 } from "./utils/helpers";
 import {
   EXCEL_ACCEPT_ATTRIBUTE,
@@ -231,20 +241,6 @@ const DebouncedInput: React.FC<DebouncedInputProps> = ({
   return (
     <input {...props} value={value} onChange={e => setValue(e.target.value)} />
   );
-};
-
-const isSourceForRule1 = (status: string): boolean => {
-  const u = getUnifiedStatus(status);
-  return u === "" || u === "قيد التوصيل" || u === "مؤجل" || u === "الغاء" || u === "تعديل سعر" || u === "شحن";
-};
-
-const isTargetForRule1 = (status: string): boolean => {
-  return getUnifiedStatus(status) === "تم";
-};
-
-const isSourceForRule2 = (status: string): boolean => {
-  const u = getUnifiedStatus(status);
-  return u === "تم" || u === "تعديل سعر" || u === "شحن";
 };
 
 export interface StatCardConfig {
@@ -641,6 +637,20 @@ export default function App() {
     return localStorage.getItem("fatori_active_stat_tab") || "all";
   });
   const [pulsingStatCardKey, setPulsingStatCardKey] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   // Sync Search & Filter states to storage
   useEffect(() => {
@@ -1039,7 +1049,9 @@ export default function App() {
     repName: string;
     statusName: string;
     items: BulkChangePreviewItem[];
+    priceMap?: Record<number, string>;
   } | null>(null);
+  const [pendingPriceInput, setPendingPriceInput] = useState<PendingPriceInputState | null>(null);
   const [pendingTableEdit, setPendingTableEdit] = useState<PendingTableEditConfirm | null>(null);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState<boolean>(false);
   const [deletePassword, setDeletePassword] = useState<string>("");
@@ -1901,15 +1913,15 @@ export default function App() {
       const unifiedStatus = getUnifiedStatus(row.status);
       if (unifiedStatus === "تم") {
         doneCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) doneTotalMoney += adj;
       } else if (unifiedStatus === "تعديل سعر") {
         adjustedCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) adjustedTotalMoney += adj;
       } else if (unifiedStatus === "شحن") {
         shippingCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) shippingTotalMoney += adj;
       } else if (unifiedStatus === "الغاء") {
         cancelCount++;
@@ -2011,15 +2023,15 @@ export default function App() {
       const unifiedStatus = getUnifiedStatus(row.status);
       if (unifiedStatus === "تم") {
         doneCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) doneTotalMoney += adj;
       } else if (unifiedStatus === "تعديل سعر") {
         adjustedCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) adjustedTotalMoney += adj;
       } else if (unifiedStatus === "شحن") {
         shippingCount++;
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) shippingTotalMoney += adj;
       } else if (unifiedStatus === "الغاء") {
         cancelCount++;
@@ -2160,7 +2172,7 @@ export default function App() {
       }
       
       if (["تم", "تعديل سعر", "شحن"].includes(unifiedStatus)) {
-        const adj = parseFloat(row.adjustedPrice || row.amount);
+        const adj = getEffectivePaidAmount(row);
         if (!isNaN(adj)) {
           paidTotal += adj;
         }
@@ -2340,8 +2352,62 @@ export default function App() {
     return Array.from(repsSet).sort((a, b) => a.localeCompare(b, "ar"));
   }, [invoices]);
 
+  const buildPricePromptItems = useCallback(
+    (rows: InvoiceRow[], targetStatus: string): PriceInputModalItem[] =>
+      rows.map((r) => ({
+        id: r._id,
+        m: String(r.m || ""),
+        code: String(r.code || ""),
+        customerName: String(r.customerName || "غير محدد"),
+        oldStatus: String(r.status || ""),
+        originalAmount: String(r.amount || ""),
+        currentAdjusted: String(r.adjustedPrice || ""),
+        suggestedPrice: getInitialSuggestedPrice(
+          r.status,
+          targetStatus,
+          r.amount,
+          r.adjustedPrice
+        ),
+      })),
+    []
+  );
+
   // Handle batch cell edit update safely in a single transaction
-  const handleBatchCellBlur = (rowId: number, updates: { colKey: string; newValue: string }[]) => {
+  const handleBatchCellBlur = (
+    rowId: number,
+    updates: { colKey: string; newValue: string }[],
+    priceMap?: Record<number, string>
+  ) => {
+    const originalRowForPrompt = invoices.find((r) => r._id === rowId);
+    if (!originalRowForPrompt) return;
+
+    const statusUpdate = updates.find((u) => u.colKey === "status");
+    if (statusUpdate) {
+      const oldStatus = String(originalRowForPrompt.status || "");
+      const newStatus = statusUpdate.newValue.trim();
+      if (newStatus !== oldStatus) {
+        const preCheck = resolveAdjustedPrice(
+          oldStatus,
+          newStatus,
+          String(originalRowForPrompt.amount || ""),
+          String(originalRowForPrompt.adjustedPrice || ""),
+          priceMap?.[rowId],
+          String(originalRowForPrompt.statusReason || "")
+        );
+        if (preCheck.needsPricePrompt) {
+          setPendingPriceInput({
+            targetStatus: newStatus,
+            items: buildPricePromptItems([originalRowForPrompt], newStatus),
+            onConfirm: (enteredPrices) => {
+              handleBatchCellBlur(rowId, updates, enteredPrices);
+              showToast(`تم تعديل عمود ${getColumnDisplayLabel("status")} والمدفوع`);
+            },
+          });
+          return;
+        }
+      }
+    }
+
     runWithSupervisor(() => {
       const originalRowEntry = invoices.find((r) => r._id === rowId);
       if (!originalRowEntry) return;
@@ -2349,59 +2415,75 @@ export default function App() {
       let updatedRow = { ...originalRowEntry };
       const historyEntries: ActionHistoryEntry[] = [];
       const modifiedCellsUpdates: Record<string, string> = {};
+      const eventLabel = updates.length === 1 ? "تعديل مباشر" : "تعديل عبر QR";
 
       updates.forEach(({ colKey, newValue }) => {
         const oldVal = String((originalRowEntry as any)[colKey] || "");
         const cleanedNewVal = newValue.trim();
+        const hasStatusPriceOverride =
+          colKey === "status" &&
+          priceMap !== undefined &&
+          priceMap[rowId] !== undefined &&
+          String(originalRowEntry.adjustedPrice || "") !== priceMap[rowId];
 
-        if (cleanedNewVal === oldVal) return;
+        if (cleanedNewVal === oldVal && !hasStatusPriceOverride) return;
 
-        // Push into action stack for undo & history audit log
-        historyEntries.push(
-          buildHistoryEntry({
-            actionType: "cell_edit",
-            row: originalRowEntry,
-            id: rowId,
-            col: colKey,
-            colLabel: getColumnDisplayLabel(colKey),
-            oldVal,
-            newVal: cleanedNewVal,
-            eventLabel: updates.length === 1 ? "تعديل مباشر" : "تعديل عبر QR",
-          })
-        );
-
-        // Calculate updated status, adjustedPrice, statusReason based on transition rules
+        // Calculate updated status, adjustedPrice, statusReason based on unified transition rules
+        const prevAdjusted = String(updatedRow.adjustedPrice || "");
+        const prevReason = String(updatedRow.statusReason || "");
         let statusUpdatedValue = colKey === "status" ? cleanedNewVal : String(updatedRow.status || "");
-        let adjustedPriceUpdatedValue = colKey === "adjustedPrice" ? cleanedNewVal : String(updatedRow.adjustedPrice || "");
-        let statusReasonUpdatedValue = colKey === "statusReason" ? cleanedNewVal : String(updatedRow.statusReason || "");
+        let adjustedPriceUpdatedValue = colKey === "adjustedPrice" ? cleanedNewVal : prevAdjusted;
+        let statusReasonUpdatedValue = colKey === "statusReason" ? cleanedNewVal : prevReason;
 
         if (colKey === "status") {
-          const isRule1Source = isSourceForRule1(oldVal);
-          const isRule1Target = isTargetForRule1(cleanedNewVal);
-          const isRule2Source = isSourceForRule2(oldVal);
-
-          if (isRule1Source && isRule1Target) {
-            adjustedPriceUpdatedValue = String(originalRowEntry.amount || "");
-          } else if (isRule2Source) {
-            adjustedPriceUpdatedValue = "";
-            statusReasonUpdatedValue = "";
-          }
+          const resolved = resolveAdjustedPrice(
+            oldVal,
+            cleanedNewVal,
+            String(originalRowEntry.amount || ""),
+            prevAdjusted,
+            priceMap?.[rowId],
+            prevReason
+          );
+          adjustedPriceUpdatedValue = resolved.adjustedPrice;
+          statusReasonUpdatedValue = resolved.statusReason;
         }
 
-        // Track primary edited cell modifier tracker
-        const modKey = `${rowId}_${colKey}`;
-        modifiedCellsUpdates[modKey] = oldVal;
-        
-        // If adjustedPrice status changed, track its modifications too
-        if (adjustedPriceUpdatedValue !== String(originalRowEntry.adjustedPrice || "")) {
-          const adjModKey = `${rowId}_adjustedPrice`;
-          modifiedCellsUpdates[adjModKey] = String(originalRowEntry.adjustedPrice || "");
+        if (cleanedNewVal !== oldVal) {
+          historyEntries.push(
+            buildHistoryEntry({
+              actionType: "cell_edit",
+              row: originalRowEntry,
+              id: rowId,
+              col: colKey,
+              colLabel: getColumnDisplayLabel(colKey),
+              oldVal,
+              newVal: cleanedNewVal,
+              eventLabel,
+            })
+          );
+          modifiedCellsUpdates[`${rowId}_${colKey}`] = oldVal;
         }
 
-        // If statusReason status changed, track its modifications too
-        if (statusReasonUpdatedValue !== String(originalRowEntry.statusReason || "")) {
-          const reasonModKey = `${rowId}_statusReason`;
-          modifiedCellsUpdates[reasonModKey] = String(originalRowEntry.statusReason || "");
+        // If adjustedPrice changed automatically or via PriceInputModal, track & log it too
+        if (adjustedPriceUpdatedValue !== prevAdjusted && colKey !== "adjustedPrice") {
+          modifiedCellsUpdates[`${rowId}_adjustedPrice`] = String(originalRowEntry.adjustedPrice || "");
+          historyEntries.push(
+            buildHistoryEntry({
+              actionType: "cell_edit",
+              row: originalRowEntry,
+              id: rowId,
+              col: "adjustedPrice",
+              colLabel: getColumnDisplayLabel("adjustedPrice"),
+              oldVal: prevAdjusted,
+              newVal: adjustedPriceUpdatedValue,
+              eventLabel,
+            })
+          );
+        }
+
+        // If statusReason changed, track its modifications too
+        if (statusReasonUpdatedValue !== prevReason && colKey !== "statusReason") {
+          modifiedCellsUpdates[`${rowId}_statusReason`] = String(originalRowEntry.statusReason || "");
         }
 
         // Apply to updatedRow
@@ -2485,7 +2567,7 @@ export default function App() {
     return name;
   }, []);
 
-  // Handle cell edit direct update (shows Before/After confirmation before applying)
+  // Handle cell edit direct update (shows Before/After confirmation or mandatory PriceInputModal)
   const handleCellBlur = (
     rowId: number,
     colKey: string,
@@ -2511,6 +2593,30 @@ export default function App() {
         });
       tdEl.insertBefore(document.createTextNode(oldVal), tdEl.firstChild);
     };
+
+    // For "تعديل سعر" or "شحن", open mandatory PriceInputModal directly (cancel restores DOM text)
+    if (colKey === "status") {
+      const preCheck = resolveAdjustedPrice(
+        oldVal,
+        cleanedNewVal,
+        String(originalRow.amount || ""),
+        String(originalRow.adjustedPrice || ""),
+        undefined,
+        String(originalRow.statusReason || "")
+      );
+      if (preCheck.needsPricePrompt) {
+        setPendingPriceInput({
+          targetStatus: cleanedNewVal,
+          items: buildPricePromptItems([originalRow], cleanedNewVal),
+          onConfirm: (priceByRowId) => {
+            handleBatchCellBlur(rowId, [{ colKey, newValue: cleanedNewVal }], priceByRowId);
+            showToast(`تم تعديل عمود ${fieldLabel} والمدفوع`);
+          },
+          onCancel: restoreDomText,
+        });
+        return;
+      }
+    }
 
     setPendingTableEdit({
       title: "تأكيد تعديل الخلية",
@@ -2645,45 +2751,143 @@ export default function App() {
         return;
       }
 
-      try {
-        await updateInvoiceFields(entry.id, {
+      const executeSingleRevert = async (
+        enteredPrice?: string,
+        pairedAdjEntry?: ActionHistoryEntry
+      ) => {
+        const patch: Partial<InvoiceRow> = {
           [entry.col]: entry.oldVal,
           employeeName: supervisorNameRef.current,
           event: `تراجع عن تعديل ${entry.colLabel || entry.col}`,
-        } as Partial<InvoiceRow>);
+        };
+        const stateUpdate: Partial<InvoiceRow> = { [entry.col]: entry.oldVal };
+        const modKeysToClear: string[] = [`${entry.id}_${entry.col}`];
+        const revertedEntryIds = new Set<string>([entry.entryId]);
 
-        setInvoices((prev) =>
-          prev.map((r) => {
-            if (r._id === entry.id) {
-              const revertedRow = {
-                ...r,
-                [entry.col]: entry.oldVal,
-              };
-              revertedRow._search = buildSearchIndex(revertedRow);
-              return revertedRow;
-            }
-            return r;
-          })
-        );
-
-        const modKey = `${entry.id}_${entry.col}`;
-        setModifiedCells((prev) => {
-          const copy = { ...prev };
-          if (copy[modKey] === entry.oldVal || copy[modKey] === entry.newVal) {
-            delete copy[modKey];
+        if (entry.col === "status") {
+          const resolved = resolveAdjustedPrice(
+            String(existingRow.status || ""),
+            entry.oldVal,
+            String(existingRow.amount || ""),
+            String(existingRow.adjustedPrice || ""),
+            enteredPrice,
+            String(existingRow.statusReason || "")
+          );
+          if (resolved.adjustedPrice !== String(existingRow.adjustedPrice || "")) {
+            patch.adjustedPrice = resolved.adjustedPrice;
+            stateUpdate.adjustedPrice = resolved.adjustedPrice;
+            modKeysToClear.push(`${entry.id}_adjustedPrice`);
           }
-          return copy;
-        });
+          if (resolved.statusReason !== String(existingRow.statusReason || "")) {
+            patch.statusReason = resolved.statusReason;
+            stateUpdate.statusReason = resolved.statusReason;
+            modKeysToClear.push(`${entry.id}_statusReason`);
+          }
+          if (pairedAdjEntry) {
+            revertedEntryIds.add(pairedAdjEntry.entryId);
+          }
+        } else if (entry.col === "adjustedPrice" && enteredPrice !== undefined) {
+          patch.adjustedPrice = enteredPrice;
+          stateUpdate.adjustedPrice = enteredPrice;
+        }
 
-        setHistory((prev) =>
-          prev.map((h) => (h.entryId === entry.entryId ? { ...h, reverted: true } : h))
+        try {
+          await updateInvoiceFields(entry.id, patch);
+
+          setInvoices((prev) =>
+            prev.map((r) => {
+              if (r._id === entry.id) {
+                const revertedRow = { ...r, ...stateUpdate };
+                revertedRow._search = buildSearchIndex(revertedRow);
+                return revertedRow;
+              }
+              return r;
+            })
+          );
+
+          setModifiedCells((prev) => {
+            const copy = { ...prev };
+            for (const mk of modKeysToClear) {
+              delete copy[mk];
+            }
+            return copy;
+          });
+
+          setHistory((prev) =>
+            prev.map((h) => (revertedEntryIds.has(h.entryId) ? { ...h, reverted: true } : h))
+          );
+          showToast(`تم التراجع عن تعديل (${entry.colLabel || entry.col})`);
+        } catch (err: any) {
+          showToast(`فشل حفظ التراجع في القاعدة: ${err?.message || err}`);
+        }
+      };
+
+      // Guard status reverts through resolveAdjustedPrice so paid rules are never bypassed silently
+      if (entry.col === "status") {
+        const pairedAdjEntry = history.find(
+          (h) =>
+            !h.reverted &&
+            h.entryId !== entry.entryId &&
+            h.id === entry.id &&
+            h.col === "adjustedPrice" &&
+            h.actionType === entry.actionType &&
+            Math.abs((h.timestamp || 0) - (entry.timestamp || 0)) < 2000
         );
-        showToast(`تم التراجع عن تعديل (${entry.colLabel || entry.col})`);
-      } catch (err: any) {
-        showToast(`فشل حفظ التراجع في القاعدة: ${err?.message || err}`);
+        const preCheck = resolveAdjustedPrice(
+          String(existingRow.status || ""),
+          entry.oldVal,
+          String(existingRow.amount || ""),
+          String(existingRow.adjustedPrice || ""),
+          undefined,
+          String(existingRow.statusReason || "")
+        );
+        if (preCheck.needsPricePrompt) {
+          const suggested =
+            pairedAdjEntry && (pairedAdjEntry.oldVal || "").trim() !== ""
+              ? pairedAdjEntry.oldVal
+              : getInitialSuggestedPrice(
+                  existingRow.status,
+                  entry.oldVal,
+                  existingRow.amount,
+                  existingRow.adjustedPrice
+                );
+          setPendingPriceInput({
+            targetStatus: entry.oldVal,
+            items: [
+              {
+                ...buildPricePromptItems([existingRow], entry.oldVal)[0],
+                suggestedPrice: suggested,
+              },
+            ],
+            onConfirm: (priceByRowId) => {
+              void executeSingleRevert(priceByRowId[existingRow._id], pairedAdjEntry);
+            },
+          });
+          return;
+        }
+        await executeSingleRevert(undefined, pairedAdjEntry);
+        return;
       }
+
+      // Guard reverting adjustedPrice to blank while the row remains in a paid status
+      if (
+        entry.col === "adjustedPrice" &&
+        !(entry.oldVal || "").trim() &&
+        (isPricePromptStatus(existingRow.status) || getUnifiedStatus(existingRow.status) === "تم")
+      ) {
+        setPendingPriceInput({
+          targetStatus: existingRow.status,
+          items: buildPricePromptItems([existingRow], existingRow.status),
+          onConfirm: (priceByRowId) => {
+            void executeSingleRevert(priceByRowId[existingRow._id]);
+          },
+        });
+        return;
+      }
+
+      await executeSingleRevert();
     },
-    [invoices, showToast]
+    [invoices, history, buildPricePromptItems, showToast]
   );
 
   // Revert multiple selected history entries sequentially and persist every change to Supabase
@@ -2692,123 +2896,255 @@ export default function App() {
       const targets = entries.filter((e) => !e.reverted);
       if (targets.length === 0) return;
 
-      const succeededIds = new Set<string>();
-      const restoredRows: InvoiceRow[] = [];
-      const restoredStyles: Record<number, { bg?: string; color?: string }> = {};
-      const cellUpdates = new Map<number, Record<string, string>>();
-      const colorPatches: Array<{ id: number; prop: "bg" | "color"; val: string }> = [];
-      const clearedModKeys: string[] = [];
-      let failedCount = 0;
-      let firstError = "";
+      const executeBatchRevert = async (priceMap?: Record<number, string>) => {
+        const succeededIds = new Set<string>();
+        const restoredRows: InvoiceRow[] = [];
+        const restoredStyles: Record<number, { bg?: string; color?: string }> = {};
+        const cellUpdates = new Map<number, Record<string, string>>();
+        const colorPatches: Array<{ id: number; prop: "bg" | "color"; val: string }> = [];
+        const clearedModKeys: string[] = [];
+        let failedCount = 0;
+        let firstError = "";
 
-      for (const entry of targets) {
-        if (entry.actionType === "delete") {
-          if (!entry.deletedRawDbRow && !entry.deletedRow) {
-            failedCount++;
-            if (!firstError) firstError = "لا تتوفر بيانات كاملة لبعض الشحنات المحذوفة";
+        const pairedAdjEntryByRowId = new Map<number, ActionHistoryEntry>();
+        targets.forEach((t) => {
+          if (t.col === "adjustedPrice" && t.actionType !== "delete" && t.actionType !== "color_bg" && t.actionType !== "color_text") {
+            pairedAdjEntryByRowId.set(t.id, t);
+          }
+        });
+
+        for (const entry of targets) {
+          if (entry.actionType === "delete") {
+            if (!entry.deletedRawDbRow && !entry.deletedRow) {
+              failedCount++;
+              if (!firstError) firstError = "لا تتوفر بيانات كاملة لبعض الشحنات المحذوفة";
+              continue;
+            }
+            try {
+              const inserted = entry.deletedRawDbRow
+                ? await insertRawInvoiceRow(entry.deletedRawDbRow)
+                : await insertInvoiceRow(entry.deletedRow!);
+              restoredRows.push(inserted);
+              if (entry.deletedRowStyle) {
+                restoredStyles[inserted._id] = entry.deletedRowStyle;
+              }
+              succeededIds.add(entry.entryId);
+            } catch (err: any) {
+              failedCount++;
+              if (!firstError) firstError = err?.message || String(err);
+            }
             continue;
           }
-          try {
-            const inserted = entry.deletedRawDbRow
-              ? await insertRawInvoiceRow(entry.deletedRawDbRow)
-              : await insertInvoiceRow(entry.deletedRow!);
-            restoredRows.push(inserted);
-            if (entry.deletedRowStyle) {
-              restoredStyles[inserted._id] = entry.deletedRowStyle;
+
+          if (entry.actionType === "color_bg" || entry.actionType === "color_text") {
+            const prop = entry.actionType === "color_bg" ? "bg" : "color";
+            colorPatches.push({ id: entry.id, prop, val: entry.oldVal || "" });
+            succeededIds.add(entry.entryId);
+            continue;
+          }
+
+          // Skip paired adjustedPrice entries if handled jointly with the status revert for the same row
+          const rowSnapshot = invoices.find((r) => r._id === entry.id);
+          const hasStatusInBatch = targets.some(
+            (t) =>
+              t.id === entry.id &&
+              t.col === "status" &&
+              t.actionType !== "delete" &&
+              t.actionType !== "color_bg" &&
+              t.actionType !== "color_text"
+          );
+          if (entry.col === "adjustedPrice" && hasStatusInBatch && !priceMap?.[entry.id]) {
+            const pairedVal = (entry.oldVal || "").trim();
+            if (pairedVal !== "" || !rowSnapshot) {
+              try {
+                await updateInvoiceFields(entry.id, {
+                  adjustedPrice: entry.oldVal,
+                  employeeName: supervisorNameRef.current,
+                  event: `تراجع جماعي عن تعديل ${entry.colLabel || entry.col}`,
+                });
+                const existingPatch = cellUpdates.get(entry.id) || {};
+                existingPatch.adjustedPrice = entry.oldVal;
+                cellUpdates.set(entry.id, existingPatch);
+                clearedModKeys.push(`${entry.id}_adjustedPrice`);
+                succeededIds.add(entry.entryId);
+              } catch (err: any) {
+                failedCount++;
+                if (!firstError) firstError = err?.message || String(err);
+              }
+            } else {
+              succeededIds.add(entry.entryId);
             }
+            continue;
+          }
+
+          const patch: Partial<InvoiceRow> = {
+            [entry.col]: entry.oldVal,
+            employeeName: supervisorNameRef.current,
+            event: `تراجع جماعي عن تعديل ${entry.colLabel || entry.col}`,
+          };
+          const localPatch: Record<string, string> = { [entry.col]: entry.oldVal };
+          const modKeys = [`${entry.id}_${entry.col}`];
+
+          if (entry.col === "status" && rowSnapshot) {
+            const pairedAdj = pairedAdjEntryByRowId.get(entry.id);
+            const resolved = resolveAdjustedPrice(
+              String(rowSnapshot.status || ""),
+              entry.oldVal,
+              String(rowSnapshot.amount || ""),
+              String(rowSnapshot.adjustedPrice || ""),
+              priceMap?.[entry.id] ?? (pairedAdj && (pairedAdj.oldVal || "").trim() !== "" ? pairedAdj.oldVal : undefined),
+              String(rowSnapshot.statusReason || "")
+            );
+            if (resolved.adjustedPrice !== String(rowSnapshot.adjustedPrice || "")) {
+              patch.adjustedPrice = resolved.adjustedPrice;
+              localPatch.adjustedPrice = resolved.adjustedPrice;
+              modKeys.push(`${entry.id}_adjustedPrice`);
+            }
+            if (resolved.statusReason !== String(rowSnapshot.statusReason || "")) {
+              patch.statusReason = resolved.statusReason;
+              localPatch.statusReason = resolved.statusReason;
+              modKeys.push(`${entry.id}_statusReason`);
+            }
+          } else if (entry.col === "adjustedPrice" && priceMap?.[entry.id] !== undefined) {
+            patch.adjustedPrice = priceMap[entry.id];
+            localPatch.adjustedPrice = priceMap[entry.id];
+          }
+
+          // Standard cell value revert in Supabase
+          try {
+            await updateInvoiceFields(entry.id, patch);
+
+            const existingPatch = cellUpdates.get(entry.id) || {};
+            Object.assign(existingPatch, localPatch);
+            cellUpdates.set(entry.id, existingPatch);
+            clearedModKeys.push(...modKeys);
             succeededIds.add(entry.entryId);
           } catch (err: any) {
             failedCount++;
             if (!firstError) firstError = err?.message || String(err);
           }
-          continue;
         }
 
-        if (entry.actionType === "color_bg" || entry.actionType === "color_text") {
-          const prop = entry.actionType === "color_bg" ? "bg" : "color";
-          colorPatches.push({ id: entry.id, prop, val: entry.oldVal || "" });
-          succeededIds.add(entry.entryId);
-          continue;
-        }
-
-        // Standard cell value revert in Supabase
-        try {
-          await updateInvoiceFields(entry.id, {
-            [entry.col]: entry.oldVal,
-            employeeName: supervisorNameRef.current,
-            event: `تراجع جماعي عن تعديل ${entry.colLabel || entry.col}`,
-          } as Partial<InvoiceRow>);
-
-          const existingPatch = cellUpdates.get(entry.id) || {};
-          existingPatch[entry.col] = entry.oldVal;
-          cellUpdates.set(entry.id, existingPatch);
-          clearedModKeys.push(`${entry.id}_${entry.col}`);
-          succeededIds.add(entry.entryId);
-        } catch (err: any) {
-          failedCount++;
-          if (!firstError) firstError = err?.message || String(err);
-        }
-      }
-
-      if (restoredRows.length > 0 || cellUpdates.size > 0) {
-        setInvoices((prev) => {
-          let next = prev.map((row) => {
-            const patch = cellUpdates.get(row._id);
-            if (!patch) return row;
-            const updated = { ...row, ...patch };
-            updated._search = buildSearchIndex(updated);
-            return updated;
-          });
-          if (restoredRows.length > 0) {
-            const existingIds = new Set(next.map((r) => r._id));
-            const toAdd = restoredRows.filter((r) => !existingIds.has(r._id));
-            if (toAdd.length > 0) {
-              next = [...next, ...toAdd].sort((a, b) => a._id - b._id);
+        if (restoredRows.length > 0 || cellUpdates.size > 0) {
+          setInvoices((prev) => {
+            let next = prev.map((row) => {
+              const patch = cellUpdates.get(row._id);
+              if (!patch) return row;
+              const updated = { ...row, ...patch };
+              updated._search = buildSearchIndex(updated);
+              return updated;
+            });
+            if (restoredRows.length > 0) {
+              const existingIds = new Set(next.map((r) => r._id));
+              const toAdd = restoredRows.filter((r) => !existingIds.has(r._id));
+              if (toAdd.length > 0) {
+                next = [...next, ...toAdd].sort((a, b) => a._id - b._id);
+              }
             }
+            return next;
+          });
+        }
+
+        if (Object.keys(restoredStyles).length > 0 || colorPatches.length > 0) {
+          setRowStyles((prev) => {
+            const next = { ...prev, ...restoredStyles };
+            for (const cp of colorPatches) {
+              const cur = next[cp.id] ? { ...next[cp.id] } : {};
+              if (cp.val) cur[cp.prop] = cp.val;
+              else delete cur[cp.prop];
+              if (cur.bg || cur.color) next[cp.id] = cur;
+              else delete next[cp.id];
+            }
+            return next;
+          });
+        }
+
+        if (clearedModKeys.length > 0) {
+          setModifiedCells((prev) => {
+            const copy = { ...prev };
+            for (const k of clearedModKeys) delete copy[k];
+            return copy;
+          });
+        }
+
+        if (succeededIds.size > 0) {
+          setHistory((prev) =>
+            prev.map((h) => (succeededIds.has(h.entryId) ? { ...h, reverted: true } : h))
+          );
+        }
+
+        if (failedCount > 0) {
+          showToast(
+            `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية وفشل ${failedCount.toLocaleString("en-US")}: ${firstError}`
+          );
+        } else {
+          showToast(
+            `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية بنجاح`
+          );
+        }
+      };
+
+      // Check if any status revert (or blank adjustedPrice revert on a paid status) needs a mandatory price prompt
+      const pairedAdjByRow = new Map<number, ActionHistoryEntry>();
+      targets.forEach((t) => {
+        if (t.col === "adjustedPrice" && t.actionType !== "delete" && t.actionType !== "color_bg" && t.actionType !== "color_text") {
+          pairedAdjByRow.set(t.id, t);
+        }
+      });
+
+      const promptItems: PriceInputModalItem[] = [];
+      let promptTargetStatus = "تعديل سعر";
+      const seenPromptIds = new Set<number>();
+
+      for (const entry of targets) {
+        if (entry.actionType === "delete" || entry.actionType === "color_bg" || entry.actionType === "color_text") {
+          continue;
+        }
+        const rowSnapshot = invoices.find((r) => r._id === entry.id);
+        if (!rowSnapshot || seenPromptIds.has(entry.id)) continue;
+
+        if (entry.col === "status") {
+          const pairedAdj = pairedAdjByRow.get(entry.id);
+          const hasValidPairedAdj = Boolean(pairedAdj && (pairedAdj.oldVal || "").trim() !== "");
+          if (hasValidPairedAdj) continue;
+          const check = resolveAdjustedPrice(
+            String(rowSnapshot.status || ""),
+            entry.oldVal,
+            String(rowSnapshot.amount || ""),
+            String(rowSnapshot.adjustedPrice || ""),
+            undefined,
+            String(rowSnapshot.statusReason || "")
+          );
+          if (check.needsPricePrompt) {
+            promptTargetStatus = entry.oldVal;
+            seenPromptIds.add(entry.id);
+            promptItems.push(buildPricePromptItems([rowSnapshot], entry.oldVal)[0]);
           }
-          return next;
+        } else if (
+          entry.col === "adjustedPrice" &&
+          !(entry.oldVal || "").trim() &&
+          (isPricePromptStatus(rowSnapshot.status) || getUnifiedStatus(rowSnapshot.status) === "تم")
+        ) {
+          promptTargetStatus = rowSnapshot.status;
+          seenPromptIds.add(entry.id);
+          promptItems.push(buildPricePromptItems([rowSnapshot], rowSnapshot.status)[0]);
+        }
+      }
+
+      if (promptItems.length > 0) {
+        setPendingPriceInput({
+          targetStatus: promptTargetStatus,
+          items: promptItems,
+          onConfirm: (priceByRowId) => {
+            void executeBatchRevert(priceByRowId);
+          },
         });
+        return;
       }
 
-      if (Object.keys(restoredStyles).length > 0 || colorPatches.length > 0) {
-        setRowStyles((prev) => {
-          const next = { ...prev, ...restoredStyles };
-          for (const cp of colorPatches) {
-            const cur = next[cp.id] ? { ...next[cp.id] } : {};
-            if (cp.val) cur[cp.prop] = cp.val;
-            else delete cur[cp.prop];
-            if (cur.bg || cur.color) next[cp.id] = cur;
-            else delete next[cp.id];
-          }
-          return next;
-        });
-      }
-
-      if (clearedModKeys.length > 0) {
-        setModifiedCells((prev) => {
-          const copy = { ...prev };
-          for (const k of clearedModKeys) delete copy[k];
-          return copy;
-        });
-      }
-
-      if (succeededIds.size > 0) {
-        setHistory((prev) =>
-          prev.map((h) => (succeededIds.has(h.entryId) ? { ...h, reverted: true } : h))
-        );
-      }
-
-      if (failedCount > 0) {
-        showToast(
-          `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية وفشل ${failedCount.toLocaleString("en-US")}: ${firstError}`
-        );
-      } else {
-        showToast(
-          `تم التراجع عن ${succeededIds.size.toLocaleString("en-US")} عملية بنجاح`
-        );
-      }
+      await executeBatchRevert();
     },
-    [showToast]
+    [invoices, buildPricePromptItems, showToast]
   );
 
   // Undo implementation (Ctrl+Z & header undo button) — reverts the latest non-reverted entry
@@ -2884,19 +3220,15 @@ export default function App() {
     });
   };
 
-  const openBulkConfirmPreview = (
-    target: "main" | "modal",
-    rawRepName: string,
-    rawStatusName: string
-  ) => {
-    const repName = (rawRepName || "").trim();
-    const statusName = (rawStatusName || "").trim();
-    if (!repName && !statusName) return;
-
-    const targetIds = target === "main" ? selectedRowIds : bulkModalSelectedIds;
-    if (targetIds.size === 0) return;
-
+  const buildBulkPreviewItems = (
+    repName: string,
+    statusName: string,
+    targetIds: Set<number>,
+    priceMap?: Record<number, string>
+  ): BulkChangePreviewItem[] => {
     const items: BulkChangePreviewItem[] = [];
+    const adjustedLabel = getColumnDisplayLabel("adjustedPrice");
+
     invoices.forEach((r) => {
       if (!targetIds.has(r._id)) return;
       const changes: BulkChangePreviewItem["changes"] = [];
@@ -2910,35 +3242,32 @@ export default function App() {
 
       if (statusName) {
         const oldStatus = (r.status || "").trim();
-        let nextAdjusted = String(r.adjustedPrice || "");
-        let nextReason = String(r.statusReason || "");
-
-        const isRule1Source = isSourceForRule1(oldStatus);
-        const isRule1Target = isTargetForRule1(statusName);
-        const isRule2Source = isSourceForRule2(oldStatus);
-
-        if (isRule1Source && isRule1Target) {
-          nextAdjusted = String(r.amount || "");
-        } else if (isRule2Source) {
-          nextAdjusted = "";
-          nextReason = "";
-        }
+        const prevAdjusted = String(r.adjustedPrice || "");
+        const prevReason = String(r.statusReason || "");
+        const resolved = resolveAdjustedPrice(
+          oldStatus,
+          statusName,
+          String(r.amount || ""),
+          prevAdjusted,
+          priceMap?.[r._id],
+          prevReason
+        );
 
         if (oldStatus !== statusName) {
           changes.push({ field: "الحالة", before: oldStatus, after: statusName });
         }
-        if (nextAdjusted !== String(r.adjustedPrice || "")) {
+        if (resolved.adjustedPrice !== prevAdjusted) {
           changes.push({
-            field: "السعر المعدل",
-            before: String(r.adjustedPrice || ""),
-            after: nextAdjusted,
+            field: adjustedLabel,
+            before: prevAdjusted,
+            after: resolved.adjustedPrice,
           });
         }
-        if (nextReason !== String(r.statusReason || "")) {
+        if (resolved.statusReason !== prevReason) {
           changes.push({
             field: "سبب الحالة",
-            before: String(r.statusReason || ""),
-            after: nextReason,
+            before: prevReason,
+            after: resolved.statusReason,
           });
         }
       }
@@ -2954,12 +3283,65 @@ export default function App() {
       }
     });
 
+    return items;
+  };
+
+  const openBulkConfirmPreview = (
+    target: "main" | "modal",
+    rawRepName: string,
+    rawStatusName: string
+  ) => {
+    const repName = (rawRepName || "").trim();
+    const statusName = (rawStatusName || "").trim();
+    if (!repName && !statusName) return;
+
+    const targetIds = new Set<number>(
+      Array.from(target === "main" ? selectedRowIds : bulkModalSelectedIds)
+    );
+    if (targetIds.size === 0) return;
+
+    if (statusName) {
+      const promptRows = invoices.filter((r) => {
+        if (!targetIds.has(r._id)) return false;
+        const oldStatus = (r.status || "").trim();
+        const prevAdjusted = String(r.adjustedPrice || "").trim();
+        if (oldStatus === statusName && prevAdjusted !== "") return false;
+        return resolveAdjustedPrice(
+          oldStatus,
+          statusName,
+          String(r.amount || ""),
+          prevAdjusted,
+          undefined,
+          String(r.statusReason || "")
+        ).needsPricePrompt;
+      });
+
+      if (promptRows.length > 0) {
+        setPendingPriceInput({
+          targetStatus: statusName,
+          items: buildPricePromptItems(promptRows, statusName),
+          onConfirm: (priceByRowId) => {
+            const items = buildBulkPreviewItems(repName, statusName, targetIds, priceByRowId);
+            setPendingBulkConfirm({
+              target,
+              repName,
+              statusName,
+              items,
+              priceMap: priceByRowId,
+            });
+          },
+        });
+        return;
+      }
+    }
+
+    const items = buildBulkPreviewItems(repName, statusName, targetIds);
     setPendingBulkConfirm({ target, repName, statusName, items });
   };
 
   const executePendingBulkConfirm = () => {
     if (!pendingBulkConfirm) return;
-    const { target, repName, statusName, items } = pendingBulkConfirm;
+    const { target, repName, statusName, items, priceMap } = pendingBulkConfirm;
     if (items.length === 0) {
       setPendingBulkConfirm(null);
       return;
@@ -2978,6 +3360,7 @@ export default function App() {
         updated: InvoiceRow;
         entries: ActionHistoryEntry[];
       }> = [];
+      const bulkEventLabel = target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي";
 
       invoices.forEach((r) => {
         if (!targetIds.has(r._id)) return;
@@ -3004,7 +3387,7 @@ export default function App() {
               colLabel: getColumnDisplayLabel("rep"),
               oldVal: r.rep || "",
               newVal: repName,
-              eventLabel: target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي",
+              eventLabel: bulkEventLabel,
             })
           );
           nextRep = repName;
@@ -3014,16 +3397,18 @@ export default function App() {
 
         if (statusName) {
           const oldStatus = (r.status || "").trim();
-          const isRule1Source = isSourceForRule1(oldStatus);
-          const isRule1Target = isTargetForRule1(statusName);
-          const isRule2Source = isSourceForRule2(oldStatus);
-
-          if (isRule1Source && isRule1Target) {
-            nextAdjusted = String(r.amount || "");
-          } else if (isRule2Source) {
-            nextAdjusted = "";
-            nextReason = "";
-          }
+          const prevAdjusted = String(r.adjustedPrice || "");
+          const prevReason = String(r.statusReason || "");
+          const resolved = resolveAdjustedPrice(
+            oldStatus,
+            statusName,
+            String(r.amount || ""),
+            prevAdjusted,
+            priceMap?.[r._id],
+            prevReason
+          );
+          nextAdjusted = resolved.adjustedPrice;
+          nextReason = resolved.statusReason;
 
           if (oldStatus !== statusName) {
             modUpdates[`${r._id}_status`] = r.status;
@@ -3036,19 +3421,32 @@ export default function App() {
                 colLabel: getColumnDisplayLabel("status"),
                 oldVal: r.status || "",
                 newVal: statusName,
-                eventLabel: target === "modal" ? "تعديل جماعي (أكواد)" : "تحديث جماعي",
+                eventLabel: bulkEventLabel,
               })
             );
             nextStatus = statusName;
             patch.status = statusName;
             eventParts.push("حالة");
           }
-          if (nextAdjusted !== String(r.adjustedPrice || "")) {
-            modUpdates[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
+          if (nextAdjusted !== prevAdjusted) {
+            modUpdates[`${r._id}_adjustedPrice`] = prevAdjusted;
+            rowEntries.push(
+              buildHistoryEntry({
+                actionType: "bulk_update",
+                row: r,
+                id: r._id,
+                col: "adjustedPrice",
+                colLabel: getColumnDisplayLabel("adjustedPrice"),
+                oldVal: prevAdjusted,
+                newVal: nextAdjusted,
+                eventLabel: bulkEventLabel,
+              })
+            );
             patch.adjustedPrice = nextAdjusted;
+            eventParts.push("المدفوع");
           }
-          if (nextReason !== String(r.statusReason || "")) {
-            modUpdates[`${r._id}_statusReason`] = String(r.statusReason || "");
+          if (nextReason !== prevReason) {
+            modUpdates[`${r._id}_statusReason`] = prevReason;
             patch.statusReason = nextReason;
           }
         }
@@ -3134,6 +3532,101 @@ export default function App() {
     });
   };
 
+  const applyBulkStatusDirect = (
+    targetIds: Set<number>,
+    status: string,
+    eventLabel: string,
+    clearSelection: (() => void) | null,
+    doneMessage: string,
+    priceMap?: Record<number, string>
+  ) => {
+    const cleanedNewVal = status.trim();
+    const promptRows = invoices.filter((r) => {
+      if (!targetIds.has(r._id)) return false;
+      const oldStatus = (r.status || "").trim();
+      const prevAdjusted = String(r.adjustedPrice || "").trim();
+      if (oldStatus === cleanedNewVal && prevAdjusted !== "") return false;
+      return resolveAdjustedPrice(
+        oldStatus,
+        cleanedNewVal,
+        String(r.amount || ""),
+        prevAdjusted,
+        priceMap?.[r._id],
+        String(r.statusReason || "")
+      ).needsPricePrompt;
+    });
+
+    if (promptRows.length > 0) {
+      setPendingPriceInput({
+        targetStatus: cleanedNewVal,
+        items: buildPricePromptItems(promptRows, cleanedNewVal),
+        onConfirm: (enteredPrices) => {
+          applyBulkStatusDirect(
+            targetIds,
+            cleanedNewVal,
+            eventLabel,
+            clearSelection,
+            doneMessage,
+            enteredPrices
+          );
+        },
+      });
+      return;
+    }
+
+    runWithSupervisor(() => {
+      const modUpdates: Record<string, string> = {};
+      setInvoices((prev) =>
+        prev.map((r) => {
+          if (!targetIds.has(r._id)) return r;
+          const oldVal = (r.status || "").trim();
+          const prevAdjusted = String(r.adjustedPrice || "");
+          const prevReason = String(r.statusReason || "");
+          const resolved = resolveAdjustedPrice(
+            oldVal,
+            cleanedNewVal,
+            String(r.amount || ""),
+            prevAdjusted,
+            priceMap?.[r._id],
+            prevReason
+          );
+
+          modUpdates[`${r._id}_status`] = r.status;
+          if (resolved.adjustedPrice !== prevAdjusted) {
+            modUpdates[`${r._id}_adjustedPrice`] = prevAdjusted;
+          }
+          if (resolved.statusReason !== prevReason) {
+            modUpdates[`${r._id}_statusReason`] = prevReason;
+          }
+
+          const updated = {
+            ...r,
+            status,
+            adjustedPrice: resolved.adjustedPrice,
+            statusReason: resolved.statusReason,
+            employeeName: supervisorNameRef.current,
+            event: eventLabel,
+          };
+          updated._search = buildSearchIndex(updated);
+          return updated;
+        })
+      );
+
+      if (Object.keys(modUpdates).length > 0) {
+        setModifiedCells((prevMod) => {
+          const copy = { ...prevMod };
+          Object.entries(modUpdates).forEach(([k, v]) => {
+            if (!(k in copy)) copy[k] = v;
+          });
+          return copy;
+        });
+      }
+
+      clearSelection?.();
+      alert(doneMessage);
+    });
+  };
+
   const handleBulkRepAssignWithName = (repName: string) => {
     openBulkConfirmPreview("main", repName, "");
   };
@@ -3143,73 +3636,14 @@ export default function App() {
       alert("برجاء تحديد فواتير أولاً");
       return;
     }
-
-    const cleanedNewVal = status.trim();
-
-    runWithSupervisor(() => {
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (selectedRowIds.has(r._id)) {
-            const oldVal = (r.status || "").trim();
-
-            let adjustedPriceUpdatedValue = String(r.adjustedPrice || "");
-            let statusReasonUpdatedValue = String(r.statusReason || "");
-
-            const isRule1Source = isSourceForRule1(oldVal);
-            const isRule1Target = isTargetForRule1(cleanedNewVal);
-            const isRule2Source = isSourceForRule2(oldVal);
-
-            if (isRule1Source && isRule1Target) {
-              adjustedPriceUpdatedValue = String(r.amount || "");
-            } else if (isRule2Source) {
-              adjustedPriceUpdatedValue = "";
-              statusReasonUpdatedValue = "";
-            }
-
-            // Let's record modifications in setModifiedCells
-            const modKey = `${r._id}_status`;
-            setModifiedCells((prevMod) => {
-              const copy = { ...prevMod };
-              if (!(modKey in copy)) {
-                copy[modKey] = r.status;
-              }
-
-              // If adjustedPrice got updated automatically
-              if (adjustedPriceUpdatedValue !== String(r.adjustedPrice || "")) {
-                const adjModKey = `${r._id}_adjustedPrice`;
-                if (!(adjModKey in copy)) {
-                  copy[adjModKey] = String(r.adjustedPrice || "");
-                }
-              }
-
-              // If statusReason got updated automatically
-              if (statusReasonUpdatedValue !== String(r.statusReason || "")) {
-                const reasonModKey = `${r._id}_statusReason`;
-                if (!(reasonModKey in copy)) {
-                  copy[reasonModKey] = String(r.statusReason || "");
-                }
-              }
-
-              return copy;
-            });
-
-            const updated = {
-              ...r,
-              status,
-              adjustedPrice: adjustedPriceUpdatedValue,
-              statusReason: statusReasonUpdatedValue,
-              employeeName: supervisorNameRef.current,
-              event: "تعديل حالة جماعي"
-            };
-            updated._search = buildSearchIndex(updated);
-            return updated;
-          }
-          return r;
-        })
-      );
-      setSelectedRowIds(new Set());
-      alert(`تم بنجاح تحديث حالة ${selectedRowIds.size} شحنة إلى "${status}".`);
-    });
+    const targetIds = new Set<number>(Array.from(selectedRowIds));
+    applyBulkStatusDirect(
+      targetIds,
+      status,
+      "تعديل حالة جماعي",
+      () => setSelectedRowIds(new Set()),
+      `تم بنجاح تحديث حالة ${targetIds.size} شحنة إلى "${status}".`
+    );
   };
 
   const handleModalBulkRepAssign = (repName: string) => {
@@ -3255,72 +3689,14 @@ export default function App() {
       alert("لا توجد شحنات متطابقة لتعديلها");
       return;
     }
-
-    const cleanedNewVal = status.trim();
-
-    runWithSupervisor(() => {
-      const matchedIds = new Set(bulkUpdateMatchedInvoices.map((inv) => inv._id));
-
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (matchedIds.has(r._id)) {
-            const oldVal = (r.status || "").trim();
-
-            let adjustedPriceUpdatedValue = String(r.adjustedPrice || "");
-            let statusReasonUpdatedValue = String(r.statusReason || "");
-
-            const isRule1Source = isSourceForRule1(oldVal);
-            const isRule1Target = isTargetForRule1(cleanedNewVal);
-            const isRule2Source = isSourceForRule2(oldVal);
-
-            if (isRule1Source && isRule1Target) {
-              adjustedPriceUpdatedValue = String(r.amount || "");
-            } else if (isRule2Source) {
-              adjustedPriceUpdatedValue = "";
-              statusReasonUpdatedValue = "";
-            }
-
-            // Let's record modifications in setModifiedCells
-            const modKey = `${r._id}_status`;
-            setModifiedCells((prevMod) => {
-              const copy = { ...prevMod };
-              if (!(modKey in copy)) {
-                copy[modKey] = r.status;
-              }
-
-              if (adjustedPriceUpdatedValue !== String(r.adjustedPrice || "")) {
-                const adjModKey = `${r._id}_adjustedPrice`;
-                if (!(adjModKey in copy)) {
-                  copy[adjModKey] = String(r.adjustedPrice || "");
-                }
-              }
-
-              if (statusReasonUpdatedValue !== String(r.statusReason || "")) {
-                const reasonModKey = `${r._id}_statusReason`;
-                if (!(reasonModKey in copy)) {
-                  copy[reasonModKey] = String(r.statusReason || "");
-                }
-              }
-
-              return copy;
-            });
-
-            const updated = {
-              ...r,
-              status,
-              adjustedPrice: adjustedPriceUpdatedValue,
-              statusReason: statusReasonUpdatedValue,
-              employeeName: supervisorNameRef.current,
-              event: "تعديل حالة جماعي (أكواد)"
-            };
-            updated._search = buildSearchIndex(updated);
-            return updated;
-          }
-          return r;
-        })
-      );
-      alert(`تم بنجاح تحديث حالة ${matchedIds.size} شحنة متطابقة إلى "${status}".`);
-    });
+    const matchedIds = new Set<number>(bulkUpdateMatchedInvoices.map((inv) => inv._id));
+    applyBulkStatusDirect(
+      matchedIds,
+      status,
+      "تعديل حالة جماعي (أكواد)",
+      null,
+      `تم بنجاح تحديث حالة ${matchedIds.size} شحنة متطابقة إلى "${status}".`
+    );
   };
 
   const handleModalSelectedRepAssign = (repName: string) => {
@@ -3365,75 +3741,24 @@ export default function App() {
       alert("برجاء اختيار بعض الشحنات من الجدول أولاً");
       return;
     }
-
-    const cleanedNewVal = status.trim();
-
-    runWithSupervisor(() => {
-      setInvoices((prev) =>
-        prev.map((r) => {
-          if (bulkModalSelectedIds.has(r._id)) {
-            const oldVal = (r.status || "").trim();
-
-            let adjustedPriceUpdatedValue = String(r.adjustedPrice || "");
-            let statusReasonUpdatedValue = String(r.statusReason || "");
-
-            const isRule1Source = isSourceForRule1(oldVal);
-            const isRule1Target = isTargetForRule1(cleanedNewVal);
-            const isRule2Source = isSourceForRule2(oldVal);
-
-            if (isRule1Source && isRule1Target) {
-              adjustedPriceUpdatedValue = String(r.amount || "");
-            } else if (isRule2Source) {
-              adjustedPriceUpdatedValue = "";
-              statusReasonUpdatedValue = "";
-            }
-
-            // Record modifications in setModifiedCells
-            const modKey = `${r._id}_status`;
-            setModifiedCells((prevMod) => {
-              const copy = { ...prevMod };
-              if (!(modKey in copy)) {
-                copy[modKey] = r.status;
-              }
-
-              if (adjustedPriceUpdatedValue !== String(r.adjustedPrice || "")) {
-                const adjModKey = `${r._id}_adjustedPrice`;
-                if (!(adjModKey in copy)) {
-                  copy[adjModKey] = String(r.adjustedPrice || "");
-                }
-              }
-
-              if (statusReasonUpdatedValue !== String(r.statusReason || "")) {
-                const reasonModKey = `${r._id}_statusReason`;
-                if (!(reasonModKey in copy)) {
-                  copy[reasonModKey] = String(r.statusReason || "");
-                }
-              }
-
-              return copy;
-            });
-
-            const updated = {
-              ...r,
-              status,
-              adjustedPrice: adjustedPriceUpdatedValue,
-              statusReason: statusReasonUpdatedValue,
-              employeeName: supervisorNameRef.current,
-              event: "تعديل حالة جماعي (تحديد شحنات)"
-            };
-            updated._search = buildSearchIndex(updated);
-            return updated;
-          }
-          return r;
-        })
-      );
-      alert(`تم بنجاح تحديث حالة ${bulkModalSelectedIds.size} شحنة محددة إلى "${status}".`);
-      setBulkModalSelectedIds(new Set());
-    });
+    const targetIds = new Set<number>(Array.from(bulkModalSelectedIds));
+    applyBulkStatusDirect(
+      targetIds,
+      status,
+      "تعديل حالة جماعي (تحديد شحنات)",
+      () => setBulkModalSelectedIds(new Set()),
+      `تم بنجاح تحديث حالة ${targetIds.size} شحنة محددة إلى "${status}".`
+    );
   };
 
   const commitColumnValueToRows = useCallback(
-    (targetRowIds: Set<number>, colKey: string, newValue: string, eventLabel: string): number => {
+    (
+      targetRowIds: Set<number>,
+      colKey: string,
+      newValue: string,
+      eventLabel: string,
+      priceMap?: Record<number, string>
+    ): number => {
       if (targetRowIds.size === 0) return 0;
       const cleanedNewVal = newValue.trim();
       const colLabel = getColumnDisplayLabel(colKey);
@@ -3442,13 +3767,20 @@ export default function App() {
         updated: InvoiceRow;
         patch: Partial<InvoiceRow>;
         mods: Record<string, string>;
-        entry: ActionHistoryEntry;
+        entries: ActionHistoryEntry[];
       }> = [];
 
       invoices.forEach((r) => {
         if (!targetRowIds.has(r._id)) return;
         const oldVal = String((r as any)[colKey] || "");
-        if (oldVal === cleanedNewVal) return;
+        const prevAdjusted = String(r.adjustedPrice || "");
+        const prevReason = String(r.statusReason || "");
+        const hasStatusPriceOverride =
+          colKey === "status" &&
+          priceMap !== undefined &&
+          priceMap[r._id] !== undefined &&
+          prevAdjusted !== priceMap[r._id];
+        if (oldVal === cleanedNewVal && !hasStatusPriceOverride) return;
 
         const updated: InvoiceRow = { ...r };
         const patch: Partial<InvoiceRow> = {
@@ -3456,53 +3788,71 @@ export default function App() {
           event: eventLabel,
         };
         const mods: Record<string, string> = {};
+        const entries: ActionHistoryEntry[] = [];
+
+        if (oldVal !== cleanedNewVal) {
+          (updated as any)[colKey] = cleanedNewVal;
+          (patch as any)[colKey] = cleanedNewVal;
+          mods[`${r._id}_${colKey}`] = oldVal;
+          entries.push(
+            buildHistoryEntry({
+              actionType: "cell_edit",
+              row: r,
+              id: r._id,
+              col: colKey,
+              colLabel,
+              oldVal,
+              newVal: cleanedNewVal,
+              eventLabel,
+            })
+          );
+        }
 
         if (colKey === "status") {
-          let nextAdjusted = String(updated.adjustedPrice || "");
-          let nextReason = String(updated.statusReason || "");
-          const isRule1Source = isSourceForRule1(oldVal);
-          const isRule1Target = isTargetForRule1(cleanedNewVal);
-          const isRule2Source = isSourceForRule2(oldVal);
-          if (isRule1Source && isRule1Target) {
-            nextAdjusted = String(r.amount || "");
-          } else if (isRule2Source) {
-            nextAdjusted = "";
-            nextReason = "";
+          const resolved = resolveAdjustedPrice(
+            oldVal,
+            cleanedNewVal,
+            String(r.amount || ""),
+            prevAdjusted,
+            priceMap?.[r._id],
+            prevReason
+          );
+          updated.adjustedPrice = resolved.adjustedPrice;
+          updated.statusReason = resolved.statusReason;
+          if (resolved.adjustedPrice !== prevAdjusted) {
+            mods[`${r._id}_adjustedPrice`] = prevAdjusted;
+            patch.adjustedPrice = resolved.adjustedPrice;
+            entries.push(
+              buildHistoryEntry({
+                actionType: "cell_edit",
+                row: r,
+                id: r._id,
+                col: "adjustedPrice",
+                colLabel: getColumnDisplayLabel("adjustedPrice"),
+                oldVal: prevAdjusted,
+                newVal: resolved.adjustedPrice,
+                eventLabel,
+              })
+            );
           }
-          updated.adjustedPrice = nextAdjusted;
-          updated.statusReason = nextReason;
-          if (nextAdjusted !== String(r.adjustedPrice || "")) {
-            mods[`${r._id}_adjustedPrice`] = String(r.adjustedPrice || "");
-            patch.adjustedPrice = nextAdjusted;
-          }
-          if (nextReason !== String(r.statusReason || "")) {
-            mods[`${r._id}_statusReason`] = String(r.statusReason || "");
-            patch.statusReason = nextReason;
+          if (resolved.statusReason !== prevReason) {
+            mods[`${r._id}_statusReason`] = prevReason;
+            patch.statusReason = resolved.statusReason;
           }
         }
 
-        (updated as any)[colKey] = cleanedNewVal;
-        (patch as any)[colKey] = cleanedNewVal;
+        if (entries.length === 0) return;
+
         updated.employeeName = supervisorNameRef.current;
         updated.event = eventLabel;
         updated._search = buildSearchIndex(updated);
-        mods[`${r._id}_${colKey}`] = oldVal;
 
         pendingItems.push({
           original: r,
           updated,
           patch,
           mods,
-          entry: buildHistoryEntry({
-            actionType: "cell_edit",
-            row: r,
-            id: r._id,
-            col: colKey,
-            colLabel,
-            oldVal,
-            newVal: cleanedNewVal,
-            eventLabel,
-          }),
+          entries,
         });
       });
 
@@ -3521,7 +3871,7 @@ export default function App() {
         for (const item of pendingItems) {
           try {
             await updateInvoiceFields(item.original._id, item.patch);
-            okEntries.push(item.entry);
+            okEntries.push(...item.entries);
             Object.assign(okMods, item.mods);
           } catch (err: any) {
             failedIds.add(item.original._id);
@@ -3562,6 +3912,59 @@ export default function App() {
       if (targetRowIds.size === 0) return 0;
       const cleanedNewVal = newValue.trim();
       const fieldLabel = getColumnDisplayLabel(colKey);
+
+      if (colKey === "status") {
+        const promptRows = invoices.filter((r) => {
+          if (!targetRowIds.has(r._id)) return false;
+          const oldVal = String(r.status || "");
+          const prevAdjusted = String(r.adjustedPrice || "").trim();
+          if (oldVal === cleanedNewVal && prevAdjusted !== "") return false;
+          return resolveAdjustedPrice(
+            oldVal,
+            cleanedNewVal,
+            String(r.amount || ""),
+            prevAdjusted,
+            undefined,
+            String(r.statusReason || "")
+          ).needsPricePrompt;
+        });
+
+        if (promptRows.length > 0) {
+          const allTargetIds = new Set<number>();
+          invoices.forEach((r) => {
+            if (!targetRowIds.has(r._id)) return;
+            const oldVal = String(r.status || "");
+            const prevAdjusted = String(r.adjustedPrice || "").trim();
+            if (oldVal !== cleanedNewVal || prevAdjusted === "") {
+              allTargetIds.add(r._id);
+            }
+          });
+          setPendingPriceInput({
+            targetStatus: cleanedNewVal,
+            items: buildPricePromptItems(promptRows, cleanedNewVal),
+            onConfirm: (priceByRowId) => {
+              runWithSupervisor(() => {
+                const count = commitColumnValueToRows(
+                  allTargetIds,
+                  colKey,
+                  cleanedNewVal,
+                  eventLabel,
+                  priceByRowId
+                );
+                if (count > 0) {
+                  showToast(
+                    count > 1
+                      ? `تم تنفيذ ${eventLabel} وتحديث المدفوع على ${count} صف`
+                      : `تم تحديث عمود ${fieldLabel} والمدفوع`
+                  );
+                }
+              });
+            },
+          });
+          return allTargetIds.size;
+        }
+      }
+
       const previewItems: EditConfirmChangeItem[] = [];
 
       invoices.forEach((r) => {
@@ -3598,7 +4001,14 @@ export default function App() {
       });
       return previewItems.length;
     },
-    [invoices, getColumnDisplayLabel, getRowDisplayLabel, commitColumnValueToRows, showToast]
+    [
+      invoices,
+      getColumnDisplayLabel,
+      getRowDisplayLabel,
+      buildPricePromptItems,
+      commitColumnValueToRows,
+      showToast,
+    ]
   );
 
   // Fill-handle drag tracking (Excel-style drag down/up to copy cell value)
@@ -3865,6 +4275,7 @@ export default function App() {
         deleteProgress.isOpen ||
         isAddDataModalOpen ||
         pendingBulkConfirm !== null ||
+        pendingPriceInput !== null ||
         pendingTableEdit !== null
       ) {
         if (key === "s") {
@@ -3985,6 +4396,7 @@ export default function App() {
     deleteProgress.isOpen,
     isAddDataModalOpen,
     pendingBulkConfirm,
+    pendingPriceInput,
     pendingTableEdit,
     history,
     activeCell,
@@ -4848,7 +5260,7 @@ export default function App() {
     const rawMap: Record<string, number> = {};
     invoices.forEach((row) => {
       const st = getUnifiedStatus(row.status) || row.status.trim() || "غير معين";
-      const adj = parseFloat(row.adjustedPrice || row.amount);
+      const adj = getEffectivePaidAmount(row);
       if (!isNaN(adj)) {
         rawMap[st] = (rawMap[st] || 0) + adj;
       }
@@ -5076,6 +5488,7 @@ export default function App() {
     const isSelected = activeStatTab === card.key;
     const isInfoPulsing = pulsingStatCardKey === card.key;
     const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-all duration-300 select-none flex flex-col justify-between h-[58px] shadow-xs cursor-pointer active:scale-95";
+    const staticCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border select-none flex flex-col justify-between h-[58px] shadow-xs cursor-default";
     const pulseClass = (colorClass: string, active: boolean) =>
       active ? `animate-stat-card-blink ${colorClass}` : "hover:-translate-y-0.5";
 
@@ -5450,18 +5863,13 @@ export default function App() {
         return (
           <div
             key="paid"
-            onClick={() => handleInfoCardClick("paid")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-emerald", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-emerald-600 to-emerald-700 text-white border-emerald-400 shadow-md shadow-emerald-500/30"
-                : "bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/55"
-            }`}
+            className={`${staticCardClass} bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المدفوع">المدفوع</span>
-              <DollarSign className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-emerald-600 dark:text-emerald-400"}`} />
+              <DollarSign className="w-4 h-4 shrink-0 opacity-90 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`} title={formatCurrency(visibleStats.paidTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-emerald-950 dark:text-emerald-100" title={formatCurrency(visibleStats.paidTotal)}>
               {formatCurrency(visibleStats.paidTotal)}
             </p>
           </div>
@@ -5471,21 +5879,16 @@ export default function App() {
         return (
           <div
             key="repCommission"
-            onClick={() => handleInfoCardClick("repCommission")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-violet", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-violet-600 to-violet-700 text-white border-violet-400 shadow-md shadow-violet-500/30"
-                : "bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/80 text-violet-900 dark:text-violet-200 hover:bg-violet-100/90 dark:hover:bg-violet-900/55"
-            }`}
+            className={`${staticCardClass} bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/80 text-violet-900 dark:text-violet-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate">
                 <span className="text-[10px] font-bold uppercase tracking-wider truncate block" title="عمولة المندوب">عمولة المندوب</span>
-                <span className={`text-[8.5px] block truncate leading-none ${isInfoPulsing ? "text-violet-100" : "text-violet-600/80 dark:text-violet-300/80"}`}>المناديب: {visibleStats.visibleRepsCount}</span>
+                <span className="text-[8.5px] block truncate leading-none text-violet-600/80 dark:text-violet-300/80">المناديب: {visibleStats.visibleRepsCount}</span>
               </div>
-              <HelpCircle className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-violet-600 dark:text-violet-400"}`} />
+              <HelpCircle className="w-4 h-4 shrink-0 opacity-90 text-violet-600 dark:text-violet-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-violet-950 dark:text-violet-100"}`} title={formatCurrency(visibleStats.repCommissionTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-violet-950 dark:text-violet-100" title={formatCurrency(visibleStats.repCommissionTotal)}>
               {formatCurrency(visibleStats.repCommissionTotal)}
             </p>
           </div>
@@ -5495,18 +5898,13 @@ export default function App() {
         return (
           <div
             key="afterCommission"
-            onClick={() => handleInfoCardClick("afterCommission")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-sky", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-sky-600 to-sky-700 text-white border-sky-400 shadow-md shadow-sky-500/30"
-                : "bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/80 text-sky-900 dark:text-sky-200 hover:bg-sky-100/90 dark:hover:bg-sky-900/55"
-            }`}
+            className={`${staticCardClass} bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/80 text-sky-900 dark:text-sky-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بعد خصم العمولة">بعد خصم العمولة</span>
-              <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-sky-600 dark:text-sky-400"}`} />
+              <Coins className="w-4 h-4 shrink-0 opacity-90 text-sky-600 dark:text-sky-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-sky-950 dark:text-sky-100"}`} title={formatCurrency(visibleStats.afterCommissionTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-sky-950 dark:text-sky-100" title={formatCurrency(visibleStats.afterCommissionTotal)}>
               {formatCurrency(visibleStats.afterCommissionTotal)}
             </p>
           </div>
@@ -5516,18 +5914,13 @@ export default function App() {
         return (
           <div
             key="tawreed"
-            onClick={() => handleInfoCardClick("tawreed")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-amber", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-400 shadow-md shadow-amber-500/30"
-                : "bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 hover:bg-amber-100/90 dark:hover:bg-amber-900/55"
-            }`}
+            className={`${staticCardClass} bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="التوريد">التوريد</span>
-              <ArrowDownToLine className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
+              <ArrowDownToLine className="w-4 h-4 shrink-0 opacity-90 text-amber-600 dark:text-amber-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-amber-950 dark:text-amber-100"}`} title={formatCurrency(visibleStats.tawreedTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-amber-950 dark:text-amber-100" title={formatCurrency(visibleStats.tawreedTotal)}>
               {formatCurrency(visibleStats.tawreedTotal)}
             </p>
           </div>
@@ -5537,18 +5930,13 @@ export default function App() {
         return (
           <div
             key="amountCol"
-            onClick={() => handleInfoCardClick("amountCol")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-blue", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-blue-600 to-blue-700 text-white border-blue-400 shadow-md shadow-blue-500/30"
-                : "bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200 hover:bg-blue-100/90 dark:hover:bg-blue-900/55"
-            }`}
+            className={`${staticCardClass} bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/80 text-blue-900 dark:text-blue-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المبلغ">المبلغ</span>
-              <Banknote className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-blue-600 dark:text-blue-400"}`} />
+              <Banknote className="w-4 h-4 shrink-0 opacity-90 text-blue-600 dark:text-blue-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-blue-950 dark:text-blue-100"}`} title={formatCurrency(visibleStats.amountColTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-blue-950 dark:text-blue-100" title={formatCurrency(visibleStats.amountColTotal)}>
               {formatCurrency(visibleStats.amountColTotal)}
             </p>
           </div>
@@ -5558,18 +5946,13 @@ export default function App() {
         return (
           <div
             key="shippingTotal"
-            onClick={() => handleInfoCardClick("shippingTotal")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-teal", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-teal-600 to-teal-700 text-white border-teal-400 shadow-md shadow-teal-500/30"
-                : "bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200 hover:bg-teal-100/90 dark:hover:bg-teal-900/55"
-            }`}
+            className={`${staticCardClass} bg-teal-50/90 dark:bg-teal-950/45 border-teal-200 dark:border-teal-800/80 text-teal-900 dark:text-teal-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الشحن">الشحن</span>
-              <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-teal-600 dark:text-teal-400"}`} />
+              <Truck className="w-4 h-4 shrink-0 opacity-90 text-teal-600 dark:text-teal-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-teal-950 dark:text-teal-100"}`} title={formatCurrency(visibleStats.shippingColTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-teal-950 dark:text-teal-100" title={formatCurrency(visibleStats.shippingColTotal)}>
               {formatCurrency(visibleStats.shippingColTotal)}
             </p>
           </div>
@@ -5579,18 +5962,13 @@ export default function App() {
         return (
           <div
             key="net"
-            onClick={() => handleInfoCardClick("net")}
-            className={`${baseCardClass} ${pulseClass("stat-pulse-indigo", isInfoPulsing)} ${
-              isInfoPulsing
-                ? "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white border-indigo-400 shadow-md shadow-indigo-500/30"
-                : "bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/55"
-            }`}
+            className={`${staticCardClass} bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200`}
           >
             <div className="flex justify-between items-start gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الصافي">الصافي</span>
-              <Scale className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
+              <Scale className="w-4 h-4 shrink-0 opacity-90 text-indigo-600 dark:text-indigo-400" />
             </div>
-            <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isInfoPulsing ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(visibleStats.netColTotal)}>
+            <p className="text-[13px] font-black tracking-tight leading-none tabular-nums text-indigo-950 dark:text-indigo-100" title={formatCurrency(visibleStats.netColTotal)}>
               {formatCurrency(visibleStats.netColTotal)}
             </p>
           </div>
@@ -5632,6 +6010,15 @@ export default function App() {
       
       {/* Sticky Top Header + Daily Filter Bar */}
       <div className="sticky top-0 z-40">
+        {!isOnline && (
+          <div
+            role="alert"
+            className="bg-rose-600 text-white text-xs font-extrabold px-4 py-1.5 flex items-center justify-center gap-2 shadow-sm"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>لا يوجد اتصال بالإنترنت — قد لا يتم حفظ التعديلات حتى يعود الاتصال</span>
+          </div>
+        )}
         <header className="bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <LightShippingLogo />
@@ -5691,6 +6078,25 @@ export default function App() {
 
         {/* Global Action Tools */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* Internet Connection Status Indicator */}
+          <div
+            role="status"
+            aria-live="polite"
+            title={isOnline ? "الجهاز متصل بالإنترنت" : "الجهاز غير متصل بالإنترنت"}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-extrabold whitespace-nowrap select-none transition-colors ${
+              isOnline
+                ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800/80 text-rose-700 dark:text-rose-300 animate-pulse"
+            }`}
+          >
+            {isOnline ? (
+              <Wifi className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="hidden sm:inline">{isOnline ? "متصل" : "غير متصل"}</span>
+          </div>
+
           {/* Authenticated Account Owner Name (shown across all pages, name only) */}
           <div
             className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
@@ -5709,16 +6115,6 @@ export default function App() {
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
-
-          {activePage === "shipments" && history.some((h) => !h.reverted) && (
-            <button
-              onClick={triggerUndo}
-              className="p-2 rounded-lg border border-blue-200 text-blue-600 bg-blue-50 hover:bg-blue-100 dark:border-blue-900/40 dark:bg-blue-950/20 dark:text-blue-400 transition-colors cursor-pointer"
-              title="تراجع عن الخطوة السابقة"
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-          )}
 
           <button
             onClick={handleLogout}
@@ -6854,17 +7250,17 @@ export default function App() {
               {/* Top auxiliary scrollbar */}
               <div 
                 ref={topScrollRef} 
-                className="w-full overflow-x-auto overflow-y-hidden border-b border-slate-200 dark:border-slate-850 bg-slate-50/50 dark:bg-slate-900/20 shrink-0 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent"
-                style={{ height: "6px", minHeight: "6px" }}
+                className="shipments-top-scroll w-full overflow-x-auto overflow-y-hidden border-b border-slate-200 dark:border-slate-850 bg-slate-50/50 dark:bg-slate-900/20 shrink-0"
+                style={{ height: "16px", minHeight: "16px" }}
                 dir="rtl"
               >
                 <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
               </div>
 
-              {/* Scrollable table container with visible internal vertical & horizontal scrollbars */}
+              {/* Scrollable table container with enlarged visible internal vertical & horizontal scrollbars */}
               <div 
                 ref={tableContainerRef}
-                className="flex-1 overflow-auto relative max-h-[calc(100vh-220px)] min-h-[280px] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-thumb]:bg-slate-400/75 dark:[&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb:hover]:bg-slate-500 dark:[&::-webkit-scrollbar-thumb:hover]:bg-slate-500 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100 dark:[&::-webkit-scrollbar-track]:bg-slate-900/60"
+                className="shipments-table-scroll flex-1 overflow-auto relative max-h-[calc(100vh-220px)] min-h-[280px]"
                 style={{
                   "--col-quick-rep-width": `${quickRepColWidth}px`,
                   ...colConfigs.reduce((acc, col) => {
@@ -8458,6 +8854,23 @@ export default function App() {
           if (!pendingTableEdit) return;
           const cancelAction = pendingTableEdit.onCancel;
           setPendingTableEdit(null);
+          cancelAction?.();
+        }}
+      />
+
+      {/* Mandatory Price Input Modal for "تعديل سعر" and "شحن" Status Transitions */}
+      <PriceInputModal
+        pending={pendingPriceInput}
+        onConfirm={(priceByRowId) => {
+          if (!pendingPriceInput) return;
+          const action = pendingPriceInput.onConfirm;
+          setPendingPriceInput(null);
+          action(priceByRowId);
+        }}
+        onCancel={() => {
+          if (!pendingPriceInput) return;
+          const cancelAction = pendingPriceInput.onCancel;
+          setPendingPriceInput(null);
           cancelAction?.();
         }}
       />

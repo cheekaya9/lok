@@ -156,3 +156,152 @@ export function getUnifiedStatus(raw: string | undefined | null): UnifiedStatus 
   return "";
 }
 
+export interface AdjustedPriceResolution {
+  adjustedPrice: string;
+  statusReason: string;
+  needsPricePrompt: boolean;
+}
+
+export function isPricePromptStatus(status: string | undefined | null): boolean {
+  const u = getUnifiedStatus(status);
+  return u === "تعديل سعر" || u === "شحن";
+}
+
+export function getInitialSuggestedPrice(
+  oldStatus: string | undefined | null,
+  newStatus: string | undefined | null,
+  amount: string | undefined | null,
+  currentAdjusted: string | undefined | null
+): string {
+  const uOld = getUnifiedStatus(oldStatus);
+  const uNew = getUnifiedStatus(newStatus);
+  const cleanAmount = toEnglishDigits(String(amount ?? "")).trim();
+  const cleanAdjusted = toEnglishDigits(String(currentAdjusted ?? "")).trim();
+
+  // Rule 4c: switching between "تعديل سعر" and "شحن" pre-fills with current adjustedPrice
+  if (
+    (uOld === "تعديل سعر" || uOld === "شحن") &&
+    (uNew === "تعديل سعر" || uNew === "شحن") &&
+    cleanAdjusted !== ""
+  ) {
+    return cleanAdjusted;
+  }
+
+  return cleanAmount;
+}
+
+/**
+ * Single source of truth for reading a row's effective paid amount:
+ * uses adjustedPrice when non-empty (including "0"), otherwise falls back to amount.
+ * Handles Arabic digits, Arabic decimal separator (٫), and thousands commas.
+ */
+export function getEffectivePaidAmount(
+  row: Pick<InvoiceRow, "adjustedPrice" | "amount">
+): number {
+  const rawAdj = toEnglishDigits(row.adjustedPrice ?? "").trim();
+  const rawAmt = toEnglishDigits(row.amount ?? "").trim();
+  const chosen = rawAdj !== "" ? rawAdj : rawAmt;
+  if (!chosen) return NaN;
+  const cleaned = chosen.replace(/,/g, "");
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+/**
+ * Validates a paid price input for "تعديل سعر" and "شحن".
+ * - Accepts Western and Arabic digits (٠-٩, ۰-۹) and Arabic decimal separator (٫ -> .).
+ * - Explicitly allows 0 (for complimentary/free shipping or zero-collection exchanges).
+ * - Rejects empty, negative, non-numeric, and ambiguous comma inputs (e.g. 350,5 or 1,500).
+ */
+export function parseStrictNonNegativePrice(raw: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const cleaned = toEnglishDigits(String(raw ?? ""))
+    .replace(/^[\u2212\u2013\u2014]/, "-")
+    .trim();
+  if (!cleaned) {
+    return { valid: false, normalized: "", error: "يرجى إدخال المبلغ المدفوع." };
+  }
+  if (cleaned.startsWith("-")) {
+    return { valid: false, normalized: "", error: "يجب ألا يكون المبلغ سالباً." };
+  }
+  if (/[,،]/.test(cleaned)) {
+    return {
+      valid: false,
+      normalized: "",
+      error: "استخدم النقطة العشرية (.) أو الفاصلة العشرية العربية (٫) بدون فواصل.",
+    };
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    return { valid: false, normalized: "", error: "يجب إدخال رقم صحيح غير سالب فقط." };
+  }
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) {
+    return { valid: false, normalized: "", error: "يجب ألا يكون المبلغ سالباً." };
+  }
+  return { valid: true, normalized: String(num) };
+}
+
+/**
+ * Single source of truth for calculating adjustedPrice ("المدفوع") and statusReason
+ * whenever a shipment's status changes.
+ */
+export function resolveAdjustedPrice(
+  oldStatus: string,
+  newStatus: string,
+  amount: string,
+  currentAdjusted: string,
+  userEnteredPrice?: string,
+  currentReason: string = ""
+): AdjustedPriceResolution {
+  const uOld = getUnifiedStatus(oldStatus);
+  const uNew = getUnifiedStatus(newStatus);
+  const cleanAmount = String(amount ?? "").trim();
+  const cleanCurrentAdj = String(currentAdjusted ?? "").trim();
+  const cleanCurrentReason = String(currentReason ?? "").trim();
+  const hasUserPrice = userEnteredPrice !== undefined;
+  const cleanUserPrice = hasUserPrice ? toEnglishDigits(String(userEnteredPrice)).trim() : "";
+
+  // Rule 1 & Rule 4a: Moving to "تم" from ANY status copies original amount automatically (no prompt).
+  if (uNew === "تم") {
+    return {
+      adjustedPrice: cleanAmount,
+      statusReason: cleanCurrentReason,
+      needsPricePrompt: false,
+    };
+  }
+
+  // Rule 2 & Rule 4b & Rule 4c: Moving to "تعديل سعر" or "شحن" requires explicit price entry.
+  if (uNew === "تعديل سعر" || uNew === "شحن") {
+    if (hasUserPrice && cleanUserPrice !== "") {
+      return {
+        adjustedPrice: cleanUserPrice,
+        statusReason: cleanCurrentReason,
+        needsPricePrompt: false,
+      };
+    }
+    return {
+      adjustedPrice: cleanCurrentAdj,
+      statusReason: cleanCurrentReason,
+      needsPricePrompt: true,
+    };
+  }
+
+  // Rule 3: Moving FROM ("تم" | "تعديل سعر" | "شحن") to any other status clears adjustedPrice & statusReason.
+  const wasPaidStatus = uOld === "تم" || uOld === "تعديل سعر" || uOld === "شحن";
+  if (wasPaidStatus) {
+    return {
+      adjustedPrice: "",
+      statusReason: "",
+      needsPricePrompt: false,
+    };
+  }
+
+  return {
+    adjustedPrice: cleanCurrentAdj,
+    statusReason: cleanCurrentReason,
+    needsPricePrompt: false,
+  };
+}
