@@ -35,7 +35,7 @@ export interface PendingPriceInputState {
 
 interface PriceInputModalProps {
   pending: PendingPriceInputState | null;
-  onConfirm: (priceByRowId: Record<number, string>) => void;
+  onConfirm: (priceByRowId: Record<number, string>, reason: string) => void;
   onCancel: () => void;
 }
 
@@ -49,12 +49,14 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
   const [rowPrices, setRowPrices] = useState<Record<number, string>>({});
   const [submittedAttempt, setSubmittedAttempt] = useState<boolean>(false);
   const [shake, setShake] = useState<boolean>(false);
+  const [reason, setReason] = useState<string>("");
 
   const isMulti = Boolean(pending && pending.items.length > 1);
 
   useEffect(() => {
     if (!pending) return;
     setMode("individual");
+    setReason("");
     setSubmittedAttempt(false);
     const initialMap: Record<number, string> = {};
     pending.items.forEach((item) => {
@@ -147,7 +149,7 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
     e?.preventDefault();
     setSubmittedAttempt(true);
     if (!pending || !validation.isValid) return;
-    onConfirm(validation.priceByRowId);
+    onConfirm(validation.priceByRowId, reason.trim());
   };
 
   // Block Escape closing silently — user must click explicit Cancel or X
@@ -473,6 +475,26 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
                   )}
                 </>
               )}
+              {/* Optional reason (saved to «سبب الحالة») */}
+              <div className="space-y-1.5 pt-1">
+                <label
+                  htmlFor="price-reason"
+                  className="block font-extrabold text-slate-800 dark:text-slate-100"
+                >
+                  السبب <span className="font-medium text-slate-500 dark:text-slate-400">(اختياري)</span>
+                </label>
+                <textarea
+                  id="price-reason"
+                  rows={2}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="مثال: العميل دفع مسبقاً"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-blue-500 focus:ring-blue-500/20 resize-none"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                  يُحفظ في عمود «سبب الحالة»{isMulti ? " لجميع الشحنات المحددة" : ""}.
+                </p>
+              </div>
             </div>
 
             {/* Footer */}

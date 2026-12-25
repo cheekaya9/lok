@@ -203,6 +203,7 @@ import {
   UNIFIED_STATUSES,
   getUnifiedStatus,
   getEffectivePaidAmount,
+  setPriceReasonOverride,
   getInitialSuggestedPrice,
   isPricePromptStatus,
   resolveAdjustedPrice
@@ -9546,14 +9547,16 @@ export default function App() {
         <Suspense fallback={null}>
           <PriceInputModal
             pending={pendingPriceInput}
-            onConfirm={(priceByRowId) => {
+            onConfirm={(priceByRowId, reason) => {
               if (!pendingPriceInput) return;
               const action = pendingPriceInput.onConfirm;
               setPendingPriceInput(null);
+              setPriceReasonOverride(reason);
               action(priceByRowId);
             }}
             onCancel={() => {
               if (!pendingPriceInput) return;
+              setPriceReasonOverride("");
               const cancelAction = pendingPriceInput.onCancel;
               setPendingPriceInput(null);
               cancelAction?.();

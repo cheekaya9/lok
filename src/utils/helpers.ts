@@ -244,6 +244,13 @@ export function parseStrictNonNegativePrice(raw: string): {
   return { valid: true, normalized: String(num) };
 }
 
+// السبب الاختياري الذي يكتبه المستخدم في نافذة السعر (مثل: العميل دفع مسبقاً).
+// تضبطه نافذة السعر عند التأكيد، وتقرؤه resolveAdjustedPrice عند حفظ سعر مُدخل فقط.
+let priceReasonOverride = "";
+export function setPriceReasonOverride(reason: string): void {
+  priceReasonOverride = String(reason ?? "").trim();
+}
+
 /**
  * Single source of truth for calculating adjustedPrice ("المدفوع") and statusReason
  * whenever a shipment's status changes.
@@ -278,7 +285,7 @@ export function resolveAdjustedPrice(
     if (hasUserPrice && cleanUserPrice !== "") {
       return {
         adjustedPrice: cleanUserPrice,
-        statusReason: cleanCurrentReason,
+        statusReason: priceReasonOverride || cleanCurrentReason,
         needsPricePrompt: false,
       };
     }
