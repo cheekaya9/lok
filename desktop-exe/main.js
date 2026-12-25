@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, shell, dialog, session, ipcMain } = require('e
 const path = require('path');
 const fs = require('fs');
 const { normalizeUrl } = require('./url');
-const APP_NAME = 'الباحث الفوري للفواتير';
+const APP_NAME = 'سيستم لايت شبينج';
 
 app.disableHardwareAcceleration();                       // old GPUs / weak PCs
 app.commandLine.appendSwitch('renderer-process-limit', '1');
@@ -78,7 +78,6 @@ function buildMenu() {
     { label: 'الموقع', submenu: [
       { label: 'إعادة تحميل', accelerator: 'F5', registerAccelerator: false, click: () => { if (win && !win.isDestroyed()) { if (win.webContents.getURL().startsWith('file:')) openApp(); else win.webContents.reload(); } } },
       { label: 'تحديث التطبيق (مسح الكاش)', accelerator: 'Ctrl+F5', registerAccelerator: false, click: () => openApp() },
-      { label: 'العودة للرابط الأساسي', click: () => openApp() },
       { type: 'separator' },
       { label: 'خروج', click: () => { if (win && !win.isDestroyed()) win.close(); } }
     ] },
@@ -89,6 +88,26 @@ function buildMenu() {
   ]);
   Menu.setApplicationMenu(t);
   if (win) { win.setAutoHideMenuBar(false); win.setMenuBarVisibility(true); }
+}
+
+// نافذة تأكيد الإغلاق: نافذة حديثة بتصميم التطبيق بدل صندوق ويندوز القديم
+function askClose() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; ipcMain.removeListener('close-dialog:answer', onAns); if (dlg && !dlg.isDestroyed()) dlg.destroy(); resolve(v); };
+    const onAns = (_e, v) => finish(v === 'close');
+    const dlg = new BrowserWindow({
+      parent: win, modal: true, width: 440, height: 250, resizable: false, minimizable: false, maximizable: false,
+      frame: false, show: false, skipTaskbar: true, backgroundColor: '#ffffff', title: APP_NAME,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+        preload: path.join(__dirname, 'close-preload.js') }
+    });
+    ipcMain.on('close-dialog:answer', onAns);
+    dlg.removeMenu();
+    dlg.once('ready-to-show', () => { dlg.show(); dlg.focus(); });
+    dlg.on('closed', () => finish(false));
+    dlg.loadFile(path.join(__dirname, 'close-dialog.html'), { query: { n: APP_NAME } });
+  });
 }
 
 function createWindow() {
@@ -132,10 +151,7 @@ function createWindow() {
     if (closeDialogOpen) return;
     closeDialogOpen = true;
     let r;
-    try {
-      r = await dialog.showMessageBox(win, { type: 'question', title: APP_NAME, noLink: true,
-        message: 'هل تريد إغلاق ' + APP_NAME + '؟', buttons: ['إغلاق', 'رجوع للتطبيق'], defaultId: 0, cancelId: 1 });
-    } catch (_) { r = { response: 0 }; }
+    try { r = { response: (await askClose()) ? 0 : 1 }; } catch (_) { r = { response: 0 }; }
     closeDialogOpen = false;
     if (r.response === 0) { forceClose = true; win.close(); }   // fires the page's beforeunload
   });

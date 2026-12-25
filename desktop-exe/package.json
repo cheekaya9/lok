@@ -2,7 +2,7 @@
   "name": "lok-desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "الباحث الفوري للفواتير - Windows shell",
+  "description": "سيستم لايت شبينج - Windows shell",
   "author": "lok",
   "main": "main.js",
   "scripts": {
@@ -14,7 +14,7 @@
   },
   "build": {
     "appId": "com.cheekaya.lok",
-    "productName": "الباحث الفوري للفواتير",
+    "productName": "سيستم لايت شبينج",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -24,6 +24,8 @@
       "url.js",
       "preload.js",
       "offline.html",
+      "close-dialog.html",
+      "close-preload.js",
       "build/icon.png"
     ],
     "compression": "maximum",

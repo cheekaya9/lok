@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>إغلاق</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;background:#ffffff;color:#0f172a;border:1px solid #a7f3d0;overflow:hidden;-webkit-user-select:none;user-select:none}
+.bar{height:6px;background:linear-gradient(90deg,#10b981,#047857)}
+.wrap{padding:22px 26px 20px;display:flex;flex-direction:column;height:calc(100% - 6px)}
+.head{display:flex;align-items:center;gap:14px}
+.logo{width:48px;height:48px;flex:none}
+h1{font-size:19px;font-weight:800;line-height:1.4}
+p{margin-top:14px;font-size:14px;color:#475569;line-height:1.7}
+.btns{margin-top:auto;display:flex;gap:10px}
+button{flex:1;height:44px;border-radius:12px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;border:1px solid transparent;outline:none}
+.stay{background:#059669;color:#fff;box-shadow:0 2px 0 #047857}
+.stay:hover{background:#047857}
+.close{background:#fff;color:#be123c;border-color:#fecdd3}
+.close:hover{background:#fff1f2}
+button:focus-visible{box-shadow:0 0 0 3px rgba(16,185,129,.35)}
+</style></head><body>
+<div class="bar"></div>
+<div class="wrap">
+  <div class="head">
+    <svg class="logo" viewBox="0 0 36 36" fill="none"><defs><linearGradient id="g" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#10B981"/><stop offset="1" stop-color="#047857"/></linearGradient></defs><rect width="36" height="36" rx="9" fill="url(#g)"/><path d="M18 6.5L28 12V24L18 29.5L8 24V12L18 6.5Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M8 12L18 17.5L28 12M18 17.5V29.5" stroke="#fff" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 10.5L13.6 18.8H18.1L16.2 25.5L22.4 17.2H17.9L19.8 10.5Z" fill="#FDE047"/></svg>
+    <h1 id="t">هل تريد إغلاق التطبيق؟</h1>
+  </div>
+  <p>سيتم إغلاق النافذة. تأكد من حفظ أي تعديلات قبل الخروج.</p>
+  <div class="btns">
+    <button class="stay" id="stay" autofocus>رجوع للتطبيق</button>
+    <button class="close" id="close">إغلاق</button>
+  </div>
+</div>
+<script>
+var n=new URLSearchParams(location.search).get('n');
+if(n){document.getElementById('t').textContent='هل تريد إغلاق '+n+'؟';}
+function a(v){window.closeDlg&&window.closeDlg.answer(v)}
+document.getElementById('stay').onclick=function(){a('stay')};
+document.getElementById('close').onclick=function(){a('close')};
+document.addEventListener('keydown',function(e){if(e.key==='Escape')a('stay')});
+</script></body></html>
