@@ -1439,6 +1439,16 @@ export default function App() {
       });
   }, [invoices, qrRepName, qrScannedRows, buildHistoryEntry, showToast]);
 
+  const buildQrSessionUrl = useCallback((sessionId: string, repName: string) => {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("mode", "mobile");
+    url.searchParams.set("session", sessionId);
+    url.searchParams.set("rep", repName);
+    return url.toString();
+  }, []);
+
   const startVirtualQrSession = useCallback(() => {
     if (!qrRepName.trim()) {
       setQrError("برجاء تحديد اسم المندوب أولاً لبدء الجلسة.");
@@ -1446,15 +1456,37 @@ export default function App() {
     }
     setQrError("");
     setQrSuccess("");
-    const fakeSessionId = "sess_" + Math.random().toString(36).substring(2, 9);
-    setQrSessionId(fakeSessionId);
+    const sessionId =
+      "sess_" +
+      Date.now().toString(36) +
+      "_" +
+      Math.random().toString(36).substring(2, 9);
+    const sessionUrl = buildQrSessionUrl(sessionId, qrRepName);
+    setQrSessionId(sessionId);
     setQrSessionActive(true);
-    setQrCompanionConnected(true);
-    setQrDataUrl(`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(window.location.origin + "/mobile-scan?session=" + fakeSessionId + "&rep=" + encodeURIComponent(qrRepName))}`);
-  }, [qrRepName]);
+    setQrCompanionConnected(false);
+    setQrDataUrl("");
+    import("qrcode")
+      .then((mod) => {
+        const QRCode = mod.default;
+        return QRCode.toDataURL(sessionUrl, {
+          width: 240,
+          margin: 1,
+          errorCorrectionLevel: "M",
+        });
+      })
+      .then((dataUrl) => {
+        setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        setQrDataUrl(
+          `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(sessionUrl)}`
+        );
+      });
+  }, [qrRepName, buildQrSessionUrl]);
 
   const copyQrSessionUrlSimulation = useCallback(() => {
-    const url = window.location.origin + "/mobile-scan?session=" + qrSessionId + "&rep=" + encodeURIComponent(qrRepName);
+    const url = buildQrSessionUrl(qrSessionId, qrRepName);
     navigator.clipboard.writeText(url)
       .then(() => {
         setQrSuccess("تم نسخ رابط الجلسة بنجاح!");
@@ -1462,7 +1494,7 @@ export default function App() {
       .catch(() => {
         setQrError("فشل نسخ رابط الجلسة.");
       });
-  }, [qrSessionId, qrRepName]);
+  }, [qrSessionId, qrRepName, buildQrSessionUrl]);
 
   // File drag context & refs
   // Deferred states for extreme UI responsiveness & zero keystroke lag on large datasets
@@ -5773,55 +5805,72 @@ export default function App() {
       .slice(0, 10);
   }, [invoices, isChartsModalOpen]);
 
-  // Listener hook connecting desktop window with Mobile companion scans over SSE stream
+  const simulateMobileScanRef = useRef(simulateMobileScan);
+  simulateMobileScanRef.current = simulateMobileScan;
+
+  // Listener hook connecting desktop window with Mobile companion scans over Supabase Realtime
   useEffect(() => {
     if (!qrSessionActive || !qrSessionId) return;
 
-    const baseOrigin = isTauriAvailable()
-      ? "https://ais-pre-5gdiumhykhsvl4geolyutn-330543966900.europe-west2.run.app"
-      : window.location.origin;
+    const channel = supabase.channel(`qr-session:${qrSessionId}`, {
+      config: {
+        broadcast: { self: false, ack: true },
+        presence: { key: "desktop" },
+      },
+    });
 
-    const eventSource = new EventSource(`${baseOrigin}/api/qr-session/stream?session=${qrSessionId}`);
-
-    eventSource.onopen = () => {
-      fetch(`${baseOrigin}/api/qr-session/status?session=${qrSessionId}`)
-        .then((res) => res.json())
-        .then((data) => {
-          setQrCompanionConnected(data.connected);
-        })
-        .catch(() => {});
+    const syncMobilePresence = () => {
+      const state = channel.presenceState();
+      const hasMobile = Object.keys(state).some((k) => k.startsWith("mobile"));
+      setQrCompanionConnected(hasMobile);
     };
 
-    eventSource.onmessage = (event) => {
-      try {
-        const payload = JSON.parse(event.data);
-        if (payload && payload.code) {
-          simulateMobileScan(payload.code);
-          setQrCompanionConnected(true);
+    channel
+      .on("presence", { event: "sync" }, syncMobilePresence)
+      .on("presence", { event: "join" }, syncMobilePresence)
+      .on("presence", { event: "leave" }, syncMobilePresence)
+      .on("broadcast", { event: "ping" }, () => {
+        setQrCompanionConnected(true);
+        channel
+          .send({
+            type: "broadcast",
+            event: "pong",
+            payload: { ok: true },
+          })
+          .catch(() => {});
+      })
+      .on("broadcast", { event: "scan" }, ({ payload }) => {
+        const code = typeof payload?.code === "string" ? payload.code.trim() : "";
+        if (!code) return;
+        setQrCompanionConnected(true);
+        simulateMobileScanRef.current(code);
+        channel
+          .send({
+            type: "broadcast",
+            event: "scan_ack",
+            payload: { code },
+          })
+          .catch(() => {});
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          channel
+            .track({
+              role: "desktop",
+              connectedAt: Date.now(),
+            })
+            .catch(() => {});
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setQrError("تعذر الاتصال بقناة البث المباشر (Supabase Realtime). تحقق من اتصال الإنترنت.");
         }
-      } catch (err) {
-        console.error("Error handling SSE broadcast message", err);
-      }
-    };
-
-    eventSource.onerror = (err) => {
-      console.warn("SSE connection interrupted. Reconnecting automatically...", err);
-    };
-
-    const checkStatusTimer = setInterval(() => {
-      fetch(`${baseOrigin}/api/qr-session/status?session=${qrSessionId}`)
-        .then((res) => res.json())
-        .then((data) => {
-          setQrCompanionConnected(data.connected);
-        })
-        .catch(() => {});
-    }, 4000);
+      });
 
     return () => {
-      eventSource.close();
-      clearInterval(checkStatusTimer);
+      setQrCompanionConnected(false);
+      channel.untrack().catch(() => {});
+      supabase.removeChannel(channel);
     };
-  }, [qrSessionActive, qrSessionId, invoices, qrRepName]);
+  }, [qrSessionActive, qrSessionId]);
 
   const isFilterActive = deferredSearchQuery.trim() !== "" ||
     selectedSenderFilters.length > 0 ||
