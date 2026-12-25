@@ -39,6 +39,7 @@ interface ExcelUpsertModalProps {
   isOpen: boolean;
   sourceLabel: string;
   rawRows: InvoiceRow[];
+  originalRows?: InvoiceRow[];
   importedRowStyles?: Map<number, ImportedRowStyleData>;
   defaultDaily: string;
   currentUsername: string;
@@ -60,6 +61,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
   isOpen,
   sourceLabel,
   rawRows,
+  originalRows,
   importedRowStyles,
   defaultDaily,
   currentUsername,
@@ -196,6 +198,23 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
                     : typeof incomingDb[key] === "boolean"
                     ? incomingDb[key]
                     : false;
+              } else if (
+                existingDb["ارشيف"] === true &&
+                originalRows?.[rawIndex] &&
+                (key === "الشحن" || key === "عمولة المندوب")
+              ) {
+                const origRow = originalRows[rawIndex];
+                const origFieldVal = String(
+                  (key === "الشحن" ? origRow.shipping : origRow.repCommission) ?? ""
+                ).trim();
+                const origChangedByAutoRate =
+                  origFieldVal !==
+                  String((key === "الشحن" ? r.shipping : r.repCommission) ?? "").trim();
+                mergedDb[key] = origChangedByAutoRate
+                  ? existingVal ?? null
+                  : incomingVal !== null && incomingVal !== undefined
+                  ? incomingVal
+                  : existingVal ?? null;
               } else if (NUMERIC_DB_COLUMNS.has(key)) {
                 mergedDb[key] =
                   incomingVal !== null && incomingVal !== undefined

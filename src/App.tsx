@@ -131,6 +131,9 @@ const BulkConfirmModal = lazy(() =>
 const AccountsPage = lazy(() =>
   import("./components/accounts/AccountsPage").then((m) => ({ default: m.AccountsPage }))
 );
+const SenderShippingPage = lazy(() =>
+  import("./components/senders/SenderShippingPage").then((m) => ({ default: m.SenderShippingPage }))
+);
 const EditConfirmModal = lazy(() =>
   import("./components/dialogs/EditConfirmModal").then((m) => ({ default: m.EditConfirmModal }))
 );
@@ -155,6 +158,20 @@ import {
   touchUserLastSeen,
   type UserAccountRow,
 } from "./utils/accountsApi";
+import {
+  applyRepCommissionRates,
+  applySenderShippingRates,
+  loadRepCommissionOptions,
+  loadRepCommissionRates,
+  loadSenderShippingOptions,
+  loadSenderShippingRates,
+  saveRepCommissionOptions,
+  saveRepCommissionRates,
+  saveSenderShippingOptions,
+  saveSenderShippingRates,
+  type SenderShippingMap,
+  type SenderShippingOptions,
+} from "./utils/senderShipping";
 import {
   DELETE_BATCH_SIZE,
   DailyArchiveMode,
@@ -380,7 +397,65 @@ export default function App() {
   const userRole = (authUser?.role || "").trim().toLowerCase();
   const canDeleteShipments = userRole === "manager" || userRole === "admin";
   const canCreateRepAccount = isPrivilegedRole(userRole) || isSupervisorRole(userRole);
-  const [activePage, setActivePage] = useState<"shipments" | "history" | "accounts">("shipments");
+  const [activePage, setActivePage] = useState<"shipments" | "history" | "accounts" | "senders">("shipments");
+  const [senderShippingRates, setSenderShippingRates] = useState<SenderShippingMap>(() =>
+    loadSenderShippingRates()
+  );
+  const [senderShippingOptions, setSenderShippingOptions] = useState<SenderShippingOptions>(() =>
+    loadSenderShippingOptions()
+  );
+
+  const handleUpdateSenderShippingRates = useCallback((next: SenderShippingMap) => {
+    setSenderShippingRates(next);
+    saveSenderShippingRates(next);
+  }, []);
+
+  const handleUpdateSenderShippingOptions = useCallback((next: SenderShippingOptions) => {
+    setSenderShippingOptions(next);
+    saveSenderShippingOptions(next);
+  }, []);
+
+  const [repCommissionRates, setRepCommissionRates] = useState<SenderShippingMap>(() =>
+    loadRepCommissionRates()
+  );
+  const [repCommissionOptions, setRepCommissionOptions] = useState<SenderShippingOptions>(() =>
+    loadRepCommissionOptions()
+  );
+
+  const handleUpdateRepCommissionRates = useCallback((next: SenderShippingMap) => {
+    setRepCommissionRates(next);
+    saveRepCommissionRates(next);
+  }, []);
+
+  const handleUpdateRepCommissionOptions = useCallback((next: SenderShippingOptions) => {
+    setRepCommissionOptions(next);
+    saveRepCommissionOptions(next);
+  }, []);
+
+  const handleApplyRateUpdatesToLoadedInvoices = useCallback(
+    (mode: "senders" | "reps", updatedById: Map<number, string>) => {
+      if (updatedById.size === 0) return;
+      const field: "shipping" | "repCommission" = mode === "reps" ? "repCommission" : "shipping";
+      setInvoices((prev) => {
+        let changed = false;
+        const next = prev.map((row) => {
+          if (row.archive === "true") return row;
+          const newVal = updatedById.get(row._id);
+          if (newVal === undefined) return row;
+          if (String(row[field] ?? "").trim() === newVal) return row;
+          changed = true;
+          const updatedRow: InvoiceRow = {
+            ...row,
+            [field]: newVal,
+          };
+          updatedRow._search = buildSearchIndex(updatedRow);
+          return updatedRow;
+        });
+        return changed ? next : prev;
+      });
+    },
+    []
+  );
 
   // Daily filter & Supabase live loading states (persisted in localStorage)
   const DAILY_MODE_STORAGE_KEY = "lok_daily_mode";
@@ -454,6 +529,7 @@ export default function App() {
   const [pendingUpsert, setPendingUpsert] = useState<{
     sourceLabel: string;
     rawRows: InvoiceRow[];
+    originalRows?: InvoiceRow[];
     defaultDaily: string;
     importedRowStyles?: Map<number, ImportedRowStyleData>;
   } | null>(null);
@@ -553,9 +629,31 @@ export default function App() {
       // Non-fatal: continue importing data even if style extraction fails
     }
 
+    const { rows: rowsWithShipping, appliedCount: shippingAppliedCount } = applySenderShippingRates(
+      payload.parsedInvoices,
+      senderShippingRates,
+      senderShippingOptions
+    );
+    const { rows: rowsWithRates, appliedCount: commissionAppliedCount } = applyRepCommissionRates(
+      rowsWithShipping,
+      repCommissionRates,
+      repCommissionOptions
+    );
+    if (shippingAppliedCount > 0 || commissionAppliedCount > 0) {
+      const parts: string[] = [];
+      if (shippingAppliedCount > 0) {
+        parts.push(`الشحن لـ ${shippingAppliedCount.toLocaleString("en-US")} شحنة`);
+      }
+      if (commissionAppliedCount > 0) {
+        parts.push(`عمولة المندوب لـ ${commissionAppliedCount.toLocaleString("en-US")} شحنة`);
+      }
+      showToast(`تم التطبيق التلقائي: ${parts.join(" • ")}`);
+    }
+
     setPendingUpsert({
       sourceLabel: `ملف إكسل: ${importedFileName} (${payload.sheetName})`,
-      rawRows: payload.parsedInvoices,
+      rawRows: rowsWithRates,
+      originalRows: payload.parsedInvoices,
       defaultDaily: payload.dailyName.trim(),
       importedRowStyles,
     });
@@ -567,9 +665,30 @@ export default function App() {
 
   const handleConfirmAddPastedData = async (payload: AddPastedDataPayload) => {
     setIsAddDataModalOpen(false);
+    const { rows: rowsWithShipping, appliedCount: shippingAppliedCount } = applySenderShippingRates(
+      payload.rows,
+      senderShippingRates,
+      senderShippingOptions
+    );
+    const { rows: rowsWithRates, appliedCount: commissionAppliedCount } = applyRepCommissionRates(
+      rowsWithShipping,
+      repCommissionRates,
+      repCommissionOptions
+    );
+    if (shippingAppliedCount > 0 || commissionAppliedCount > 0) {
+      const parts: string[] = [];
+      if (shippingAppliedCount > 0) {
+        parts.push(`الشحن لـ ${shippingAppliedCount.toLocaleString("en-US")} شحنة`);
+      }
+      if (commissionAppliedCount > 0) {
+        parts.push(`عمولة المندوب لـ ${commissionAppliedCount.toLocaleString("en-US")} شحنة`);
+      }
+      showToast(`تم التطبيق التلقائي: ${parts.join(" • ")}`);
+    }
     setPendingUpsert({
-      sourceLabel: `لصق يدوي (${payload.rows.length} صف)`,
-      rawRows: payload.rows,
+      sourceLabel: `لصق يدوي (${rowsWithRates.length} صف)`,
+      rawRows: rowsWithRates,
+      originalRows: payload.rows,
       defaultDaily: payload.dailyName.trim(),
     });
   };
@@ -1375,16 +1494,20 @@ export default function App() {
   }, [isQrModalOpen, isAuthenticated, loadDbRepAccounts]);
 
   const simulateMobileScan = useCallback((codeVal: string) => {
-    if (!codeVal.trim()) return;
+    const cleanCode = String(codeVal || "").trim();
+    if (!cleanCode) return;
     setQrError("");
     setQrSuccess("");
 
+    const cleanLower = cleanCode.toLowerCase();
     const targetRow = invoices.find(
-      (r) => r.code === codeVal || r.phone === codeVal
+      (r) =>
+        String(r.code || "").trim().toLowerCase() === cleanLower ||
+        String(r.phone || "").trim() === cleanCode
     );
 
     if (!targetRow) {
-      setQrError(`لم يتم العثور على شحنة بالكود أو الهاتف: ${codeVal}`);
+      setQrError(`لم يتم العثور على شحنة بالكود أو الهاتف: ${cleanCode}`);
       return;
     }
 
@@ -1439,16 +1562,6 @@ export default function App() {
       });
   }, [invoices, qrRepName, qrScannedRows, buildHistoryEntry, showToast]);
 
-  const buildQrSessionUrl = useCallback((sessionId: string, repName: string) => {
-    const url = new URL(window.location.href);
-    url.search = "";
-    url.hash = "";
-    url.searchParams.set("mode", "mobile");
-    url.searchParams.set("session", sessionId);
-    url.searchParams.set("rep", repName);
-    return url.toString();
-  }, []);
-
   const startVirtualQrSession = useCallback(() => {
     if (!qrRepName.trim()) {
       setQrError("برجاء تحديد اسم المندوب أولاً لبدء الجلسة.");
@@ -1456,45 +1569,15 @@ export default function App() {
     }
     setQrError("");
     setQrSuccess("");
-    const sessionId =
-      "sess_" +
-      Date.now().toString(36) +
-      "_" +
-      Math.random().toString(36).substring(2, 9);
-    const sessionUrl = buildQrSessionUrl(sessionId, qrRepName);
-    setQrSessionId(sessionId);
+    setQrSessionId("scanner_" + Date.now().toString(36));
     setQrSessionActive(true);
-    setQrCompanionConnected(false);
+    setQrCompanionConnected(true);
     setQrDataUrl("");
-    import("qrcode")
-      .then((mod) => {
-        const QRCode = mod.default;
-        return QRCode.toDataURL(sessionUrl, {
-          width: 240,
-          margin: 1,
-          errorCorrectionLevel: "M",
-        });
-      })
-      .then((dataUrl) => {
-        setQrDataUrl(dataUrl);
-      })
-      .catch(() => {
-        setQrDataUrl(
-          `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(sessionUrl)}`
-        );
-      });
-  }, [qrRepName, buildQrSessionUrl]);
+  }, [qrRepName]);
 
   const copyQrSessionUrlSimulation = useCallback(() => {
-    const url = buildQrSessionUrl(qrSessionId, qrRepName);
-    navigator.clipboard.writeText(url)
-      .then(() => {
-        setQrSuccess("تم نسخ رابط الجلسة بنجاح!");
-      })
-      .catch(() => {
-        setQrError("فشل نسخ رابط الجلسة.");
-      });
-  }, [qrSessionId, qrRepName, buildQrSessionUrl]);
+    // Kept for prop compatibility (hardware scanner mode does not use a mobile URL)
+  }, []);
 
   // File drag context & refs
   // Deferred states for extreme UI responsiveness & zero keystroke lag on large datasets
@@ -5805,72 +5888,7 @@ export default function App() {
       .slice(0, 10);
   }, [invoices, isChartsModalOpen]);
 
-  const simulateMobileScanRef = useRef(simulateMobileScan);
-  simulateMobileScanRef.current = simulateMobileScan;
-
-  // Listener hook connecting desktop window with Mobile companion scans over Supabase Realtime
-  useEffect(() => {
-    if (!qrSessionActive || !qrSessionId) return;
-
-    const channel = supabase.channel(`qr-session:${qrSessionId}`, {
-      config: {
-        broadcast: { self: false, ack: true },
-        presence: { key: "desktop" },
-      },
-    });
-
-    const syncMobilePresence = () => {
-      const state = channel.presenceState();
-      const hasMobile = Object.keys(state).some((k) => k.startsWith("mobile"));
-      setQrCompanionConnected(hasMobile);
-    };
-
-    channel
-      .on("presence", { event: "sync" }, syncMobilePresence)
-      .on("presence", { event: "join" }, syncMobilePresence)
-      .on("presence", { event: "leave" }, syncMobilePresence)
-      .on("broadcast", { event: "ping" }, () => {
-        setQrCompanionConnected(true);
-        channel
-          .send({
-            type: "broadcast",
-            event: "pong",
-            payload: { ok: true },
-          })
-          .catch(() => {});
-      })
-      .on("broadcast", { event: "scan" }, ({ payload }) => {
-        const code = typeof payload?.code === "string" ? payload.code.trim() : "";
-        if (!code) return;
-        setQrCompanionConnected(true);
-        simulateMobileScanRef.current(code);
-        channel
-          .send({
-            type: "broadcast",
-            event: "scan_ack",
-            payload: { code },
-          })
-          .catch(() => {});
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          channel
-            .track({
-              role: "desktop",
-              connectedAt: Date.now(),
-            })
-            .catch(() => {});
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setQrError("تعذر الاتصال بقناة البث المباشر (Supabase Realtime). تحقق من اتصال الإنترنت.");
-        }
-      });
-
-    return () => {
-      setQrCompanionConnected(false);
-      channel.untrack().catch(() => {});
-      supabase.removeChannel(channel);
-    };
-  }, [qrSessionActive, qrSessionId]);
+  // Hardware USB/Bluetooth scanner listens directly inside QrModal (no remote stream needed)
 
   const isFilterActive = deferredSearchQuery.trim() !== "" ||
     selectedSenderFilters.length > 0 ||
@@ -6652,6 +6670,18 @@ export default function App() {
               <Users className="w-3.5 h-3.5 shrink-0" />
               <span>إدارة الحسابات</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActivePage("senders")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activePage === "senders"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700"
+              }`}
+            >
+              <Banknote className="w-3.5 h-3.5 shrink-0" />
+              <span>الأسعار والعمولات</span>
+            </button>
           </nav>
         </div>
 
@@ -6930,6 +6960,22 @@ export default function App() {
         <Suspense fallback={<div className="flex-1 flex items-center justify-center p-10 text-xs font-bold text-slate-500">جاري تحميل الحسابات...</div>}>
           <AccountsPage currentUser={authUser} onShowToast={showToast} />
         </Suspense>
+      ) : activePage === "senders" ? (
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center p-10 text-xs font-bold text-slate-500">جاري تحميل الأسعار والعمولات...</div>}>
+          <SenderShippingPage
+            invoices={invoices}
+            rates={senderShippingRates}
+            options={senderShippingOptions}
+            onUpdateRates={handleUpdateSenderShippingRates}
+            onUpdateOptions={handleUpdateSenderShippingOptions}
+            repRates={repCommissionRates}
+            repOptions={repCommissionOptions}
+            onUpdateRepRates={handleUpdateRepCommissionRates}
+            onUpdateRepOptions={handleUpdateRepCommissionOptions}
+            onApplyRateUpdatesToActive={handleApplyRateUpdatesToLoadedInvoices}
+            onShowToast={showToast}
+          />
+        </Suspense>
       ) : activePage === "history" ? (
         <Suspense fallback={<div className="flex-1 flex items-center justify-center p-10 text-xs font-bold text-slate-500">جاري تحميل سجل التغييرات...</div>}>
           <HistoryPage
@@ -7168,81 +7214,7 @@ export default function App() {
             </button>
           </div>
 
-          {/* Quick Stats and Action Buttons above filters */}
-          <div className="p-3 bg-slate-50/50 dark:bg-slate-950/20 border-b border-slate-200 dark:border-slate-800 space-y-3">
-            {/* Action Buttons Group */}
-            <div className="flex flex-col gap-2 border border-slate-200/40 dark:border-slate-800/40 p-2 rounded-xl bg-slate-50 dark:bg-slate-900/30">
-              <button
-                onClick={() => setIsAddDataModalOpen(true)}
-                className="w-full py-2 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer"
-                title="إضافة شحنات باللصق أو من ملف إكسل"
-              >
-                <Plus className="w-4 h-4" />
-                <span>إضافة</span>
-              </button>
-
-              {invoices.length > 0 && (
-                <>
-                  <div className="grid grid-cols-2 gap-2 mt-1">
-                    <div className="col-span-2 relative">
-                      <button
-                        onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-                        className="w-full py-2 px-2 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm flex items-center justify-center gap-1 transition-all text-center cursor-pointer"
-                        title="تصدير الشحنات"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>تصدير</span>
-                        <ChevronDown className="w-3 h-3.5 opacity-80" />
-                      </button>
-
-                    {isExportDropdownOpen && (
-                      <div className="absolute right-0 mt-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 flex flex-col gap-1 w-48 text-right">
-                        <button
-                          onClick={saveWorkToDevice}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>تصدير الشحنات الظاهرة</span>
-                        </button>
-                        <button
-                          onClick={() => exportDividedFiles("rep")}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <User className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          <span>تصدير للمناديب (الظاهر)</span>
-                        </button>
-                        <button
-                          onClick={() => exportDividedFiles("sender")}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                          <span>تصدير للراسل (الظاهر)</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    onClick={triggerLabelsPrint}
-                    className="col-span-2 py-2 px-2 text-[11px] font-bold bg-violet-600 hover:bg-violet-750 text-white rounded-xl shadow-sm flex items-center justify-center gap-1 transition-all text-center cursor-pointer"
-                    title="طباعة بوليصات الفواتير المحددة للتوصيل"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>طباعة</span>
-                  </button>
-
-                  <button
-                    onClick={() => setIsBulkActionChooserOpen(true)}
-                    className="col-span-2 py-2 px-3 text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all text-center cursor-pointer mt-1"
-                    title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>تحديث جماعي</span>
-                  </button>
-                </div>
-              </>)}
-            </div>
-          </div>
+          {/* Action buttons moved to the fixed bar above the invoice count to free vertical space for sidebar filters */}
 
           {/* Sidebar Tab Selectors */}
           {sidebarTabsConfig.filter(t => t.visible).length === 0 ? (
@@ -7444,9 +7416,9 @@ export default function App() {
             accept={EXCEL_ACCEPT_ATTRIBUTE}
           />
 
-          {/* Collapsed Sidebar Quick Actions Bar (hidden when sidebar is open to save vertical space) */}
-          {sidebarCollapsed && (
-            <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/60 dark:bg-slate-900/60">
+          {/* Fixed Quick Actions Bar above invoice count (always visible whether sidebar is open or collapsed) */}
+          <div className="relative z-30 shrink-0 px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/60 dark:bg-slate-900/60">
+            {sidebarCollapsed && (
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
@@ -7462,84 +7434,84 @@ export default function App() {
                 )}
                 <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={() => setIsAddDataModalOpen(true)}
-                className="px-2.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                title="إضافة شحنات باللصق أو من ملف إكسل"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>إضافة</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => setIsAddDataModalOpen(true)}
+              className="px-2.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+              title="إضافة شحنات باللصق أو من ملف إكسل"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>إضافة</span>
+            </button>
 
-              {invoices.length > 0 && (
-                <>
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center gap-1 transition-all cursor-pointer"
-                      title="تصدير الشحنات"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>تصدير</span>
-                      <ChevronDown className="w-3 h-3 opacity-80" />
-                    </button>
-
-                    {isExportDropdownOpen && (
-                      <div className="absolute right-0 mt-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 flex flex-col gap-1 w-48 text-right">
-                        <button
-                          type="button"
-                          onClick={saveWorkToDevice}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>تصدير الشحنات الظاهرة</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => exportDividedFiles("rep")}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <User className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          <span>تصدير للمناديب (الظاهر)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => exportDividedFiles("sender")}
-                          className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
-                        >
-                          <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                          <span>تصدير للراسل (الظاهر)</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
+            {invoices.length > 0 && (
+              <>
+                <div className="relative shrink-0">
                   <button
                     type="button"
-                    onClick={triggerLabelsPrint}
-                    className="px-2.5 py-1.5 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                    title="طباعة بوليصات الفواتير المحددة للتوصيل"
+                    onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
+                    className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center gap-1 transition-all cursor-pointer"
+                    title="تصدير الشحنات"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>طباعة</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>تصدير</span>
+                    <ChevronDown className="w-3 h-3 opacity-80" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsBulkActionChooserOpen(true)}
-                    className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                    title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>تحديث جماعي</span>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+                  {isExportDropdownOpen && (
+                    <div className="absolute right-0 mt-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 flex flex-col gap-1 w-48 text-right">
+                      <button
+                        type="button"
+                        onClick={saveWorkToDevice}
+                        className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span>تصدير الشحنات الظاهرة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportDividedFiles("rep")}
+                        className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                      >
+                        <User className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>تصدير للمناديب (الظاهر)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportDividedFiles("sender")}
+                        className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                        <span>تصدير للراسل (الظاهر)</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={triggerLabelsPrint}
+                  className="px-2.5 py-1.5 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                  title="طباعة بوليصات الفواتير المحددة للتوصيل"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsBulkActionChooserOpen(true)}
+                  className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                  title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>تحديث جماعي</span>
+                </button>
+              </>
+            )}
+          </div>
 
           {/* Active Custom Filtering Badges */}
           {(selectedSenderFilters.length > 0 || selectedRepFilters.length > 0 || selectedStatusFilters.length > 0 || Object.keys(colFilters).length > 0 || sortConfig !== null || bgColorFilter !== null || textColorFilter !== null || activeStatTab !== "all") && (
@@ -9466,6 +9438,7 @@ export default function App() {
             isOpen={pendingUpsert !== null}
             sourceLabel={pendingUpsert?.sourceLabel || ""}
         rawRows={pendingUpsert?.rawRows || []}
+        originalRows={pendingUpsert?.originalRows}
         importedRowStyles={pendingUpsert?.importedRowStyles}
         defaultDaily={pendingUpsert?.defaultDaily || ""}
         currentUsername={employeeName}

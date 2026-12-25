@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import { Camera, RefreshCw, Send, ShieldAlert, Wifi, CheckCircle, List, Phone, User, AlertCircle, Sparkles } from "lucide-react";
 import { formatEnglishTime } from "../utils/helpers";
-import { supabase } from "../utils/supabaseClient";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 
 interface MobileScannerProps {
   session: string;
@@ -25,89 +23,14 @@ export function MobileScanner({ session, repName }: MobileScannerProps) {
   const [flashOn, setFlashOn] = useState<boolean>(false);
   const [infoMsg, setInfoMsg] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
 
-  const [desktopConnected, setDesktopConnected] = useState<boolean>(false);
-
   const qrScannerRef = useRef<Html5Qrcode | null>(null);
   const recentlyScannedRef = useRef<Set<string>>(new Set());
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const channelReadyRef = useRef<boolean>(false);
-  const desktopConnectedRef = useRef<boolean>(false);
-  const clientKeyRef = useRef<string>(
-    "mobile-" + Math.random().toString(36).substring(2, 9)
-  );
-  const scanCounterRef = useRef<number>(0);
 
   // Clean helper messages
   const showMessage = (type: "success" | "error" | "info", text: string) => {
     setInfoMsg({ type, text });
     setTimeout(() => setInfoMsg(null), 4000);
   };
-
-  // Connect mobile scanner to Supabase Realtime channel for this session
-  useEffect(() => {
-    if (!session) {
-      setDesktopConnected(false);
-      desktopConnectedRef.current = false;
-      channelReadyRef.current = false;
-      return;
-    }
-
-    const channel = supabase.channel(`qr-session:${session}`, {
-      config: {
-        broadcast: { self: false, ack: true },
-        presence: { key: clientKeyRef.current },
-      },
-    });
-    channelRef.current = channel;
-
-    const syncDesktopPresence = () => {
-      const state = channel.presenceState();
-      const hasDesktop = Object.keys(state).some((k) => k === "desktop");
-      desktopConnectedRef.current = hasDesktop;
-      setDesktopConnected(hasDesktop);
-    };
-
-    channel
-      .on("presence", { event: "sync" }, syncDesktopPresence)
-      .on("presence", { event: "join" }, syncDesktopPresence)
-      .on("presence", { event: "leave" }, syncDesktopPresence)
-      .on("broadcast", { event: "pong" }, () => {
-        desktopConnectedRef.current = true;
-        setDesktopConnected(true);
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          channelReadyRef.current = true;
-          channel
-            .track({
-              role: "mobile",
-              rep: repName,
-              connectedAt: Date.now(),
-            })
-            .catch(() => {});
-          channel
-            .send({
-              type: "broadcast",
-              event: "ping",
-              payload: { rep: repName },
-            })
-            .catch(() => {});
-        } else if (status === "CLOSED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          channelReadyRef.current = false;
-          desktopConnectedRef.current = false;
-          setDesktopConnected(false);
-        }
-      });
-
-    return () => {
-      channelReadyRef.current = false;
-      desktopConnectedRef.current = false;
-      setDesktopConnected(false);
-      channel.untrack().catch(() => {});
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-    };
-  }, [session, repName]);
 
   // Keep a pool of recently scanned items to prevent continuous duplicate scanning
   const filterDuplicateScan = (code: string): boolean => {
@@ -121,65 +44,39 @@ export function MobileScanner({ session, repName }: MobileScannerProps) {
     return true;
   };
 
-  // Broadcast scanned item back to the desktop application session via Supabase Realtime
+  // POST scanned item back to the desktop application session
   const submitScannedCode = async (code: string) => {
     const cleanCode = code.trim();
     if (!cleanCode) return;
 
+    // Check duplicate local log
     const timestamp = formatEnglishTime(new Date());
-    const itemIndex = ++scanCounterRef.current;
-    const itemId = `${itemIndex}_${cleanCode}`;
     const newItem: ScannedItem = { code: cleanCode, timestamp, status: "sending" };
-    setScannedItems((prev) => [{ ...newItem, _key: itemId } as ScannedItem & { _key: string }, ...prev]);
+    setScannedItems((prev) => [newItem, ...prev]);
 
     try {
-      const channel = channelRef.current;
-      if (!session || !channel || !channelReadyRef.current) {
-        throw new Error("غير متصل بجلسة البث المباشر بعد، انتظر لحظة وحاول مجدداً");
-      }
-
-      if (!desktopConnectedRef.current) {
-        await channel.send({
-          type: "broadcast",
-          event: "ping",
-          payload: { rep: repName },
-        }).catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        if (!desktopConnectedRef.current) {
-          throw new Error("لوحة التحكم غير متصلة بهذه الجلسة، تأكد من بقاء نافذة QR مفتوحة");
-        }
-      }
-
-      const sendResult = await channel.send({
-        type: "broadcast",
-        event: "scan",
-        payload: { code: cleanCode, rep: repName, scannedAt: Date.now() },
+      const response = await fetch("/api/qr-session/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session, code: cleanCode }),
       });
 
-      if (sendResult !== "ok") {
-        throw new Error("تعذر تسليم الكود عبر القناة، تحقق من الإنترنت");
+      if (!response.ok) {
+        throw new Error(response.status === 404 ? "لم تعثر المنظومة على متصلين" : "خطأ مجهول بالخادم");
       }
 
-      // Vibrate to signal scan and delivery success
+      // Vibrate to signal scan and API success
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate([100, 50, 100]);
       }
 
       setScannedItems((prev) =>
-        prev.map((item) =>
-          (item as ScannedItem & { _key?: string })._key === itemId
-            ? { ...item, status: "success" }
-            : item
-        )
+        prev.map((item) => (item.code === cleanCode ? { ...item, status: "success" } : item))
       );
       showMessage("success", `تم تسليم الشحنة "${cleanCode}" لوحة التحكم بنجاح!`);
     } catch (err: any) {
       setScannedItems((prev) =>
-        prev.map((item) =>
-          (item as ScannedItem & { _key?: string })._key === itemId
-            ? { ...item, status: "failed", error: err.message }
-            : item
-        )
+        prev.map((item) => (item.code === cleanCode ? { ...item, status: "failed", error: err.message } : item))
       );
       showMessage("error", `فشل الإرسال: ${err.message || "تأكد من تشغيل لوحة التحكم"}`);
     }
@@ -257,13 +154,11 @@ export function MobileScanner({ session, repName }: MobileScannerProps) {
       {/* Top Header info */}
       <header className="p-4 bg-slate-900 border-b border-slate-800 flex items-center justify-between sticky top-0 z-40">
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${desktopConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
-          <span className="font-extrabold text-xs text-white">
-            {desktopConnected ? "جلسة مسح المندوب الذكية" : "جاري الربط بالكمبيوتر..."}
-          </span>
+          <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="font-extrabold text-xs text-white">جلسة مسح المندوب الذكية</span>
         </div>
         <div className="text-[10px] bg-slate-800 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-xl font-mono flex items-center gap-1">
-          <Wifi className={`w-3 h-3 ${desktopConnected ? "text-emerald-400" : "text-amber-400"}`} />
+          <Wifi className="w-3 h-3 text-emerald-400" />
           المعلمة: {session.slice(-5)}
         </div>
       </header>
