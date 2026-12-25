@@ -42,7 +42,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/65 backdrop-blur shadow-2xl z-50 overflow-y-auto flex items-center justify-center p-4 md:p-8">
+    <div className="fixed inset-0 bg-black/68 shadow-2xl z-50 overflow-y-auto flex items-center justify-center p-4 md:p-8">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col">
         <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/40">
           <div>

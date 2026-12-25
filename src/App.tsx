@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useRef, useDeferredValue, useCallback } from "react";
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef, useDeferredValue, useCallback } from "react";
 import { createPortal } from "react-dom";
-import * as XLSX from "xlsx";
+import type * as XLSX from "xlsx";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Search,
@@ -77,46 +77,69 @@ import {
 } from "lucide-react";
 
 import { InvoiceRow, ActionHistoryEntry, HistoryActionType, ColumnConfig } from "./types";
-import { MobileScanner } from "./components/MobileScanner";
-import { AnalyticsModal } from "./components/analytics/AnalyticsModal";
-import { ColumnsModal } from "./components/dialogs/ColumnsModal";
-import { HistoryPage } from "./components/history/HistoryPage";
-import { StatCardsModal } from "./components/dialogs/StatCardsModal";
-import { SupervisorModal } from "./components/dialogs/SupervisorModal";
-import { GenCodeModal } from "./components/dialogs/GenCodeModal";
-import {
-  UnifiedImportModal,
-  UnifiedImportConfirmPayload,
-} from "./components/dialogs/UnifiedImportModal";
-import {
-  AddDataModal,
-  AddPastedDataPayload,
-} from "./components/dialogs/AddDataModal";
-import { ExcelUpsertModal } from "./components/dialogs/ExcelUpsertModal";
-import {
-  BulkConfirmModal,
-  BulkChangePreviewItem,
-} from "./components/dialogs/BulkConfirmModal";
+import type { UnifiedImportConfirmPayload } from "./components/dialogs/UnifiedImportModal";
+import type { AddPastedDataPayload } from "./components/dialogs/AddDataModal";
+import type { BulkChangePreviewItem } from "./components/dialogs/BulkConfirmModal";
 import { StatusDropdown } from "./components/ui/StatusDropdown";
 import { RepAccountDropdown } from "./components/ui/RepAccountDropdown";
 import { CreateRepAccountModal } from "./components/ui/CreateRepAccountModal";
 import { LightShippingLogo } from "./components/ui/LightShippingLogo";
 import { DailyFilterBar } from "./components/filters/DailyFilterBar";
-import { AccountsPage } from "./components/accounts/AccountsPage";
-import {
-  EditConfirmModal,
+import type {
   EditConfirmChangeItem,
   PendingTableEditConfirm,
 } from "./components/dialogs/EditConfirmModal";
-import {
-  PriceInputModal,
+import type {
   PendingPriceInputState,
   PriceInputModalItem,
 } from "./components/dialogs/PriceInputModal";
-import {
-  DeleteProgressModal,
-  DeleteProgressState,
-} from "./components/dialogs/DeleteProgressModal";
+import type { DeleteProgressState } from "./components/dialogs/DeleteProgressModal";
+
+const MobileScanner = lazy(() =>
+  import("./components/MobileScanner").then((m) => ({ default: m.MobileScanner }))
+);
+const AnalyticsModal = lazy(() =>
+  import("./components/analytics/AnalyticsModal").then((m) => ({ default: m.AnalyticsModal }))
+);
+const ColumnsModal = lazy(() =>
+  import("./components/dialogs/ColumnsModal").then((m) => ({ default: m.ColumnsModal }))
+);
+const HistoryPage = lazy(() =>
+  import("./components/history/HistoryPage").then((m) => ({ default: m.HistoryPage }))
+);
+const StatCardsModal = lazy(() =>
+  import("./components/dialogs/StatCardsModal").then((m) => ({ default: m.StatCardsModal }))
+);
+const SupervisorModal = lazy(() =>
+  import("./components/dialogs/SupervisorModal").then((m) => ({ default: m.SupervisorModal }))
+);
+const GenCodeModal = lazy(() =>
+  import("./components/dialogs/GenCodeModal").then((m) => ({ default: m.GenCodeModal }))
+);
+const UnifiedImportModal = lazy(() =>
+  import("./components/dialogs/UnifiedImportModal").then((m) => ({ default: m.UnifiedImportModal }))
+);
+const AddDataModal = lazy(() =>
+  import("./components/dialogs/AddDataModal").then((m) => ({ default: m.AddDataModal }))
+);
+const ExcelUpsertModal = lazy(() =>
+  import("./components/dialogs/ExcelUpsertModal").then((m) => ({ default: m.ExcelUpsertModal }))
+);
+const BulkConfirmModal = lazy(() =>
+  import("./components/dialogs/BulkConfirmModal").then((m) => ({ default: m.BulkConfirmModal }))
+);
+const AccountsPage = lazy(() =>
+  import("./components/accounts/AccountsPage").then((m) => ({ default: m.AccountsPage }))
+);
+const EditConfirmModal = lazy(() =>
+  import("./components/dialogs/EditConfirmModal").then((m) => ({ default: m.EditConfirmModal }))
+);
+const PriceInputModal = lazy(() =>
+  import("./components/dialogs/PriceInputModal").then((m) => ({ default: m.PriceInputModal }))
+);
+const DeleteProgressModal = lazy(() =>
+  import("./components/dialogs/DeleteProgressModal").then((m) => ({ default: m.DeleteProgressModal }))
+);
 import { LoginPage } from "./components/auth/LoginPage";
 import {
   AppUserProfile,
@@ -148,8 +171,9 @@ import {
   verifyInvoicesStillExist,
 } from "./utils/invoicesApi";
 import { generateShipmentCode } from "./utils/invoiceMapper";
-import { QrModal } from "./components/qr/QrModal";
-import QRCode from "qrcode";
+const QrModal = lazy(() =>
+  import("./components/qr/QrModal").then((m) => ({ default: m.QrModal }))
+);
 import {
   normalizeArabic,
   normalizePhone,
@@ -166,33 +190,11 @@ import {
   isPricePromptStatus,
   resolveAdjustedPrice
 } from "./utils/helpers";
-import {
-  EXCEL_ACCEPT_ATTRIBUTE,
-  SheetMetadata,
-  buildColumnIndexFieldMap,
-  extractSheetsMetadata,
-  readWorkbookFromBytes,
-} from "./utils/excelImport";
-import {
-  CellColorStyle,
-  ImportedRowStyleData,
-  extractExcelStylesForInvoices,
-} from "./utils/excelStyles";
+import { EXCEL_ACCEPT_ATTRIBUTE } from "./utils/excelAccept";
+import type { SheetMetadata } from "./utils/excelImport";
+import type { CellColorStyle, ImportedRowStyleData } from "./utils/excelStyles";
 
 import { isTauriAvailable, exportExcelFilesToDesktop, openExportFolder, invokeTauri } from "./utils/tauriExport";
-
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Legend
-} from "recharts";
 
 // Default columns definitions
 const INITIAL_COLUMNS: ColumnConfig[] = [
@@ -317,7 +319,11 @@ export default function App() {
   const mobileRepName = queryParams.get("rep") || "";
 
   if (isMobileMode) {
-    return <MobileScanner session={mobileSession} repName={mobileRepName} />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-white text-sm font-bold" dir="rtl">جاري تحميل الماسح...</div>}>
+        <MobileScanner session={mobileSession} repName={mobileRepName} />
+      </Suspense>
+    );
   }
 
   // Core Data State
@@ -524,6 +530,10 @@ export default function App() {
 
     let importedRowStyles: Map<number, ImportedRowStyleData> | undefined;
     try {
+      const [{ buildColumnIndexFieldMap }, { extractExcelStylesForInvoices }] = await Promise.all([
+        import("./utils/excelImport"),
+        import("./utils/excelStyles"),
+      ]);
       const colIdxToField = buildColumnIndexFieldMap(
         importedWorkbook,
         payload.sheetName,
@@ -584,6 +594,7 @@ export default function App() {
           }
           
           setLoadProgress(60);
+          const { readWorkbookFromBytes, extractSheetsMetadata } = await import("./utils/excelImport");
           const workbook = readWorkbookFromBytes(bytes, name);
           const sheets = extractSheetsMetadata(workbook);
 
@@ -668,9 +679,16 @@ export default function App() {
     };
   }, []);
 
-  // Sync Search & Filter states to storage
+  // Sync Search & Filter states to storage (debounced to keep typing instant)
   useEffect(() => {
-    localStorage.setItem("fatori_search_query", searchQuery);
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem("fatori_search_query", searchQuery);
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
   useEffect(() => {
@@ -915,12 +933,17 @@ export default function App() {
   const mainWorkspaceRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (workspaceHeight === null) {
-      localStorage.removeItem("fatori_workspace_height");
-    } else {
-      localStorage.setItem("fatori_workspace_height", String(Math.round(workspaceHeight)));
+    if (isResizingWorkspace) return;
+    try {
+      if (workspaceHeight === null) {
+        localStorage.removeItem("fatori_workspace_height");
+      } else {
+        localStorage.setItem("fatori_workspace_height", String(Math.round(workspaceHeight)));
+      }
+    } catch {
+      // ignore storage quota errors
     }
-  }, [workspaceHeight]);
+  }, [workspaceHeight, isResizingWorkspace]);
 
   const startWorkspaceResize = useCallback(
     (direction: "top" | "bottom") => (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1007,49 +1030,62 @@ export default function App() {
     localStorage.setItem("fatori_current_page", currentPage.toString());
   }, [currentPage]);
 
-  // Sync horizontal scrolling between the top dummy scrollbar and the main table container
+  // Sync horizontal scrolling between the top dummy scrollbar and the main table container (rAF-throttled)
   useEffect(() => {
+    if (activePage !== "shipments") return;
     const topScroll = topScrollRef.current;
     const tableContainer = tableContainerRef.current;
     if (!topScroll || !tableContainer) return;
 
-    let isSyncingTop = false;
-    let isSyncingContainer = false;
+    let rafId = 0;
+    let source: "top" | "container" | null = null;
+
+    const flush = () => {
+      rafId = 0;
+      if (source === "top") {
+        tableContainer.scrollLeft = topScroll.scrollLeft;
+      } else if (source === "container") {
+        topScroll.scrollLeft = tableContainer.scrollLeft;
+      }
+      source = null;
+    };
 
     const handleTopScroll = () => {
-      if (isSyncingContainer) {
-        isSyncingContainer = false;
-        return;
-      }
-      isSyncingTop = true;
-      tableContainer.scrollLeft = topScroll.scrollLeft;
+      if (source === "container") return;
+      source = "top";
+      if (!rafId) rafId = window.requestAnimationFrame(flush);
     };
 
     const handleContainerScroll = () => {
-      if (isSyncingTop) {
-        isSyncingTop = false;
-        return;
-      }
-      isSyncingContainer = true;
-      topScroll.scrollLeft = tableContainer.scrollLeft;
+      if (source === "top") return;
+      source = "container";
+      if (!rafId) rafId = window.requestAnimationFrame(flush);
     };
 
     topScroll.addEventListener("scroll", handleTopScroll, { passive: true });
     tableContainer.addEventListener("scroll", handleContainerScroll, { passive: true });
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       topScroll.removeEventListener("scroll", handleTopScroll);
       tableContainer.removeEventListener("scroll", handleContainerScroll);
     };
-  }, [invoices, colConfigs, quickRepColWidth, currentPage]);
+  }, [activePage, colConfigs.length, quickRepColWidth, currentPage]);
 
-  // Keep the scrollWidth of the table synchronized
+  // Keep the scrollWidth of the table synchronized (rAF-throttled)
   useEffect(() => {
+    if (activePage !== "shipments") return;
     const container = tableContainerRef.current;
     if (!container) return;
 
+    let rafId = 0;
     const updateWidth = () => {
-      setTableScrollWidth(container.scrollWidth);
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const nextWidth = container.scrollWidth;
+        setTableScrollWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+      });
     };
 
     const observer = new ResizeObserver(updateWidth);
@@ -1061,17 +1097,14 @@ export default function App() {
     }
 
     updateWidth();
-
-    // Recheck after some render delays
-    const t1 = setTimeout(updateWidth, 100);
-    const t2 = setTimeout(updateWidth, 550);
+    const t1 = window.setTimeout(updateWidth, 120);
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
-      clearTimeout(t1);
-      clearTimeout(t2);
+      window.clearTimeout(t1);
     };
-  }, [invoices, colConfigs, quickRepColWidth, currentPage, sidebarCollapsed]);
+  }, [activePage, invoices.length, colConfigs, quickRepColWidth, currentPage, sidebarCollapsed]);
 
   // Sync sidebar states to storage
   useEffect(() => {
@@ -1120,11 +1153,14 @@ export default function App() {
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem("fatori_change_history", JSON.stringify(history.slice(-500)));
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem("fatori_change_history", JSON.stringify(history.slice(-500)));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [history]);
 
   const buildHistoryEntry = useCallback(
@@ -1300,19 +1336,25 @@ export default function App() {
   const [isRepDropdownOpen, setIsRepDropdownOpen] = useState<boolean>(false);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("fatori_row_styles", JSON.stringify(rowStyles));
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem("fatori_row_styles", JSON.stringify(rowStyles));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [rowStyles]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("fatori_cell_styles", JSON.stringify(cellStyles));
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem("fatori_cell_styles", JSON.stringify(cellStyles));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [cellStyles]);
 
   // Mobile QR Simulation
@@ -1750,6 +1792,7 @@ export default function App() {
           setLoadProgress(40);
 
           const data = new Uint8Array(e.target.result as ArrayBuffer);
+          const { readWorkbookFromBytes, extractSheetsMetadata } = await import("./utils/excelImport");
           const workbook = readWorkbookFromBytes(data, file.name);
           const sheets = extractSheetsMetadata(workbook);
 
@@ -1976,8 +2019,16 @@ export default function App() {
     ]
   );
 
-  // Dynamic fill & text colors present under the active filters (excluding the color filter itself)
+  // Dynamic fill & text colors present under the active filters (only scanned when a column filter popup is open)
   const usedTableColors = useMemo(() => {
+    if (!activeColFilterDropdown) {
+      return {
+        bgColors: [] as string[],
+        textColors: [] as string[],
+        hasUncoloredBg: false,
+        hasUncoloredText: false,
+      };
+    }
     const bgSet = new Set<string>();
     const textSet = new Set<string>();
     let hasUncoloredBg = false;
@@ -2005,7 +2056,31 @@ export default function App() {
       hasUncoloredBg: bgSet.size > 0 && hasUncoloredBg,
       hasUncoloredText: textSet.size > 0 && hasUncoloredText,
     };
-  }, [invoices, rowStyles, matchesActiveFilters]);
+  }, [activeColFilterDropdown, invoices, rowStyles, matchesActiveFilters]);
+
+  // Memoized metadata passed to HistoryPage only when the history page is active
+  const historyAvailableDailies = useMemo(() => {
+    if (activePage !== "history") return [];
+    return Array.from(
+      new Set(
+        [
+          ...dailySummaries.active.map((d) => d.daily.trim()),
+          ...dailySummaries.archived.map((d) => d.daily.trim()),
+          ...invoices.map((inv) => (inv.daily || "").trim()),
+        ].filter(Boolean)
+      )
+    );
+  }, [activePage, dailySummaries.active, dailySummaries.archived, invoices]);
+
+  const historyInvoiceMetaById = useMemo(() => {
+    if (activePage !== "history") return new Map<number, { sender: string; code: string }>();
+    return new Map(
+      invoices.map((inv) => [
+        inv._id,
+        { sender: (inv.sender || "").trim(), code: (inv.code || "").trim() },
+      ])
+    );
+  }, [activePage, invoices]);
 
   // Fast Filter Mechanism - Optimized for 10k capacity with instant rendering output
   const filteredInvoices = useMemo(() => {
@@ -5214,6 +5289,7 @@ export default function App() {
     }
     setIsLoading(true);
     try {
+      const XLSX = await import("xlsx");
       // Export ONLY VISIBLE invoices
       const ws = XLSX.utils.json_to_sheet(
         filteredInvoices.map((r) => {
@@ -5248,7 +5324,7 @@ export default function App() {
   };
 
   // Separate Export by Representative / Sender (Only VISIBLE invoices!)
-  const exportDividedFiles = (divKey: "rep" | "sender") => {
+  const exportDividedFiles = async (divKey: "rep" | "sender") => {
     if (filteredInvoices.length === 0) {
       alert("لا توجد شحنات ظاهرة لتصديرها.");
       return;
@@ -5269,6 +5345,7 @@ export default function App() {
     );
     if (!isConfirm) return;
 
+    const XLSX = await import("xlsx");
     const filesToExport: { name: string; base64_data: string }[] = [];
 
     Object.entries(grouped).forEach(([groupName, rows]) => {
@@ -5489,6 +5566,7 @@ export default function App() {
 
     let qrUrls: string[] = [];
     try {
+      const QRCode = (await import("qrcode")).default;
       qrUrls = await Promise.all(
         listToPrint.map((item) => {
           const codeValue = (item.code && item.code.trim()) || `INV-${item._id}`;
@@ -5904,7 +5982,7 @@ export default function App() {
   const renderCardByConfig = (card: StatCardConfig) => {
     const isSelected = activeStatTab === card.key;
     const isInfoPulsing = pulsingStatCardKey === card.key;
-    const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-all duration-300 select-none flex flex-col justify-between h-[58px] shadow-xs cursor-pointer active:scale-95";
+    const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-transform duration-100 select-none flex flex-col justify-between h-[58px] shadow-xs cursor-pointer active:scale-95";
     const staticCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border select-none flex flex-col justify-between h-[58px] shadow-xs cursor-default";
     const pulseClass = (colorClass: string, active: boolean) =>
       active ? `animate-stat-card-blink ${colorClass}` : "hover:-translate-y-0.5";
@@ -6471,7 +6549,7 @@ export default function App() {
             <span>لا يوجد اتصال بالإنترنت — قد لا يتم حفظ التعديلات حتى يعود الاتصال</span>
           </div>
         )}
-        <header className="bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
+        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm px-4 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <LightShippingLogo />
           <nav
@@ -6581,7 +6659,7 @@ export default function App() {
 
         {/* Unified Single Header Row: active/archived, daily picker, search, clear filters, and tools */}
         {activePage === "shipments" && (
-          <div className="px-4 py-1.5 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-sm border-b border-slate-200/60 dark:border-slate-800/60">
+          <div className="px-4 py-1.5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200/60 dark:border-slate-800/60">
             <DailyFilterBar
               mode={dailyMode}
               summaries={dailySummaries}
@@ -6800,40 +6878,31 @@ export default function App() {
       </div>
 
       {activePage === "accounts" && authUser ? (
-        <AccountsPage currentUser={authUser} onShowToast={showToast} />
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center p-10 text-xs font-bold text-slate-500">جاري تحميل الحسابات...</div>}>
+          <AccountsPage currentUser={authUser} onShowToast={showToast} />
+        </Suspense>
       ) : activePage === "history" ? (
-        <HistoryPage
-          history={history}
-          availableDailies={Array.from(
-            new Set([
-              ...dailySummaries.active.map((d) => d.daily.trim()),
-              ...dailySummaries.archived.map((d) => d.daily.trim()),
-              ...invoices.map((inv) => (inv.daily || "").trim()),
-            ].filter(Boolean))
-          )}
-          invoiceMetaById={
-            new Map(
-              invoices.map((inv) => [
-                inv._id,
-                { sender: (inv.sender || "").trim(), code: (inv.code || "").trim() },
-              ])
-            )
-          }
-          canDelete={canDeleteShipments}
-          onRevertEntry={revertHistoryEntry}
-          onRevertEntries={revertHistoryEntries}
-          onDeleteEntries={(entryIds) => {
-            if (!canDeleteShipments) {
-              showToast("المدير فقط يمكنه حذف سجل التغييرات.");
-              return;
-            }
-            const idSet = new Set(entryIds);
-            setHistory((prev) => prev.filter((item) => !idSet.has(item.entryId)));
-            showToast(
-              `تم حذف ${entryIds.length.toLocaleString("en-US")} سجل من سجل التغييرات`
-            );
-          }}
-        />
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center p-10 text-xs font-bold text-slate-500">جاري تحميل سجل التغييرات...</div>}>
+          <HistoryPage
+            history={history}
+            availableDailies={historyAvailableDailies}
+            invoiceMetaById={historyInvoiceMetaById}
+            canDelete={canDeleteShipments}
+            onRevertEntry={revertHistoryEntry}
+            onRevertEntries={revertHistoryEntries}
+            onDeleteEntries={(entryIds) => {
+              if (!canDeleteShipments) {
+                showToast("المدير فقط يمكنه حذف سجل التغييرات.");
+                return;
+              }
+              const idSet = new Set(entryIds);
+              setHistory((prev) => prev.filter((item) => !idSet.has(item.entryId)));
+              showToast(
+                `تم حذف ${entryIds.length.toLocaleString("en-US")} سجل من سجل التغييرات`
+              );
+            }}
+          />
+        </Suspense>
       ) : (
       <>
       {/* Main Stats KPIs Panel (Core 8 cards always pinned; delivery & financial frame collapsible) */}
@@ -6962,7 +7031,7 @@ export default function App() {
                 {/* Dynamic Configuration Modal */}
                 {isSidebarConfigOpen && (
                   <div 
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 transition-all duration-300 animate-fade-in"
+                    className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center p-4"
                     onClick={() => setIsSidebarConfigOpen(false)}
                   >
                     <div 
@@ -8467,7 +8536,7 @@ export default function App() {
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: 80, opacity: 0 }}
                 transition={{ duration: 0.12 }}
-                className="pointer-events-auto w-full max-w-5xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] px-4 py-3 flex flex-col lg:flex-row items-center justify-between gap-3 text-slate-800 dark:text-slate-100"
+                className="pointer-events-auto w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] px-4 py-3 flex flex-col lg:flex-row items-center justify-between gap-3 text-slate-800 dark:text-slate-100"
                 dir="rtl"
               >
                 <div className="flex items-center gap-2.5 shrink-0">
@@ -8693,7 +8762,7 @@ export default function App() {
       {/* Bulk Update / QR Chooser Modal */}
       {isBulkActionChooserOpen && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
           onClick={() => setIsBulkActionChooserOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -8766,7 +8835,7 @@ export default function App() {
 
       {/* Dynamic Bulk Update Modal */}
       {isBulkUpdateModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col h-[85vh]">
             {/* Header */}
             <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-zinc-100 dark:border-slate-800 flex items-center justify-between">
@@ -9021,7 +9090,7 @@ export default function App() {
                           animate={{ y: 0, opacity: 1 }}
                           exit={{ y: 50, opacity: 0 }}
                           transition={{ duration: 0.12 }}
-                          className="pointer-events-auto w-full max-w-3xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col md:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
+                          className="pointer-events-auto w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col md:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
                           dir="rtl"
                         >
                         <div className="flex items-center gap-2 shrink-0">
@@ -9116,66 +9185,82 @@ export default function App() {
       )}
 
       {/* Columns Config Modal */}
-      <ColumnsModal
-        isOpen={isColumnsModalOpen}
-        onClose={() => setIsColumnsModalOpen(false)}
-        colConfigs={colConfigs}
-        toggleColumnVisible={toggleColumnVisible}
-        moveColumnOrder={moveColumnOrder}
-        setColConfigs={setColConfigs}
-      />
+      {isColumnsModalOpen && (
+        <Suspense fallback={null}>
+          <ColumnsModal
+            isOpen={isColumnsModalOpen}
+            onClose={() => setIsColumnsModalOpen(false)}
+            colConfigs={colConfigs}
+            toggleColumnVisible={toggleColumnVisible}
+            moveColumnOrder={moveColumnOrder}
+            setColConfigs={setColConfigs}
+          />
+        </Suspense>
+      )}
 
       {/* Stat Cards Config Modal */}
-      <StatCardsModal
-        isOpen={isStatCardsModalOpen}
-        onClose={() => setIsStatCardsModalOpen(false)}
-        statCardsConfig={statCardsConfig}
-        setStatCardsConfig={setStatCardsConfig}
-        initialStatCards={INITIAL_STAT_CARDS}
-      />
+      {isStatCardsModalOpen && (
+        <Suspense fallback={null}>
+          <StatCardsModal
+            isOpen={isStatCardsModalOpen}
+            onClose={() => setIsStatCardsModalOpen(false)}
+            statCardsConfig={statCardsConfig}
+            setStatCardsConfig={setStatCardsConfig}
+            initialStatCards={INITIAL_STAT_CARDS}
+          />
+        </Suspense>
+      )}
 
       {/* Analytics Dashboard modal */}
-      <AnalyticsModal
-        isOpen={isChartsModalOpen}
-        onClose={() => setIsChartsModalOpen(false)}
-        invoices={invoices}
-        invoiceStatistics={invoiceStatistics}
-        chartStatusData={chartStatusData}
-        chartRepPerformance={chartRepPerformance}
-        chartCashByStatus={chartCashByStatus}
-        formatCurrency={formatCurrency}
-      />
+      {isChartsModalOpen && (
+        <Suspense fallback={null}>
+          <AnalyticsModal
+            isOpen={isChartsModalOpen}
+            onClose={() => setIsChartsModalOpen(false)}
+            invoices={invoices}
+            invoiceStatistics={invoiceStatistics}
+            chartStatusData={chartStatusData}
+            chartRepPerformance={chartRepPerformance}
+            chartCashByStatus={chartCashByStatus}
+            formatCurrency={formatCurrency}
+          />
+        </Suspense>
+      )}
 
       {/* QR companion simulator modal */}
-      <QrModal
-        isOpen={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        qrRepName={qrRepName}
-        setQrRepName={setQrRepName}
-        setQrSessionActive={setQrSessionActive}
-        qrSessionActive={qrSessionActive}
-        repAccounts={dbRepAccounts}
-        isLoadingRepAccounts={isLoadingDbRepAccounts}
-        repAccountsError={dbRepAccountsError}
-        onRefreshRepAccounts={loadDbRepAccounts}
-        canCreateRepAccount={canCreateRepAccount}
-        onOpenCreateRep={(initialName) =>
-          setCreateRepModalTarget({ target: "qr", initialName })
-        }
-        startVirtualQrSession={startVirtualQrSession}
-        qrDataUrl={qrDataUrl}
-        copyQrSessionUrlSimulation={copyQrSessionUrlSimulation}
-        qrCompanionConnected={qrCompanionConnected}
-        simulateMobileScan={simulateMobileScan}
-        qrError={qrError}
-        setQrError={setQrError}
-        qrSuccess={qrSuccess}
-        qrScannedRows={qrScannedRows}
-      />
+      {isQrModalOpen && (
+        <Suspense fallback={null}>
+          <QrModal
+            isOpen={isQrModalOpen}
+            onClose={() => setIsQrModalOpen(false)}
+            qrRepName={qrRepName}
+            setQrRepName={setQrRepName}
+            setQrSessionActive={setQrSessionActive}
+            qrSessionActive={qrSessionActive}
+            repAccounts={dbRepAccounts}
+            isLoadingRepAccounts={isLoadingDbRepAccounts}
+            repAccountsError={dbRepAccountsError}
+            onRefreshRepAccounts={loadDbRepAccounts}
+            canCreateRepAccount={canCreateRepAccount}
+            onOpenCreateRep={(initialName) =>
+              setCreateRepModalTarget({ target: "qr", initialName })
+            }
+            startVirtualQrSession={startVirtualQrSession}
+            qrDataUrl={qrDataUrl}
+            copyQrSessionUrlSimulation={copyQrSessionUrlSimulation}
+            qrCompanionConnected={qrCompanionConnected}
+            simulateMobileScan={simulateMobileScan}
+            qrError={qrError}
+            setQrError={setQrError}
+            qrSuccess={qrSuccess}
+            qrScannedRows={qrScannedRows}
+          />
+        </Suspense>
+      )}
 
       {/* Tauri Excel Export Success Dialog */}
       {showTauriSuccessAlert && tauriExportResult && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
           <motion.div 
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
@@ -9261,58 +9346,76 @@ export default function App() {
       )}
 
       {/* Supervisor Name Prompt Modal */}
-      <SupervisorModal
-        isOpen={isSupervisorModalOpen}
-        onClose={() => {
-          setIsSupervisorModalOpen(false);
-          setSupervisorPendingAction(null);
-        }}
-        tempSupervisorName={tempSupervisorName}
-        setTempSupervisorName={setTempSupervisorName}
-        setEmployeeName={setEmployeeName}
-        supervisorNameRef={supervisorNameRef}
-        supervisorPendingAction={supervisorPendingAction}
-        setSupervisorPendingAction={setSupervisorPendingAction}
-        setIsSupervisorModalOpen={setIsSupervisorModalOpen}
-      />
+      {isSupervisorModalOpen && (
+        <Suspense fallback={null}>
+          <SupervisorModal
+            isOpen={isSupervisorModalOpen}
+            onClose={() => {
+              setIsSupervisorModalOpen(false);
+              setSupervisorPendingAction(null);
+            }}
+            tempSupervisorName={tempSupervisorName}
+            setTempSupervisorName={setTempSupervisorName}
+            setEmployeeName={setEmployeeName}
+            supervisorNameRef={supervisorNameRef}
+            supervisorPendingAction={supervisorPendingAction}
+            setSupervisorPendingAction={setSupervisorPendingAction}
+            setIsSupervisorModalOpen={setIsSupervisorModalOpen}
+          />
+        </Suspense>
+      )}
 
       {/* Custom Generate Codes Modal */}
-      <GenCodeModal
-        isOpen={isGenCodeModalOpen}
-        onClose={() => setIsGenCodeModalOpen(false)}
-        isGenCodeAlert={isGenCodeAlert}
-        genCodeSuccessCount={genCodeSuccessCount}
-        setGenCodeSuccessCount={setGenCodeSuccessCount}
-        genCodeTargetCount={genCodeTargetCount}
-        executeCodeGeneration={executeCodeGeneration}
-        setIsGenCodeModalOpen={setIsGenCodeModalOpen}
-      />
+      {isGenCodeModalOpen && (
+        <Suspense fallback={null}>
+          <GenCodeModal
+            isOpen={isGenCodeModalOpen}
+            onClose={() => setIsGenCodeModalOpen(false)}
+            isGenCodeAlert={isGenCodeAlert}
+            genCodeSuccessCount={genCodeSuccessCount}
+            setGenCodeSuccessCount={setGenCodeSuccessCount}
+            genCodeTargetCount={genCodeTargetCount}
+            executeCodeGeneration={executeCodeGeneration}
+            setIsGenCodeModalOpen={setIsGenCodeModalOpen}
+          />
+        </Suspense>
+      )}
 
       {/* Unified Excel Import Modal (Sheet + Header Row + Missing Codes + Daily Name) */}
-      <UnifiedImportModal
-        isOpen={pendingWorkbook !== null}
-        workbook={pendingWorkbook?.workbook || null}
-        fileName={pendingWorkbook?.fileName || ""}
-        sheets={pendingWorkbook?.sheets || []}
-        onConfirm={handleUnifiedImportConfirm}
-        onCancel={handleUnifiedImportCancel}
-      />
+      {pendingWorkbook !== null && (
+        <Suspense fallback={null}>
+          <UnifiedImportModal
+            isOpen={pendingWorkbook !== null}
+            workbook={pendingWorkbook?.workbook || null}
+            fileName={pendingWorkbook?.fileName || ""}
+            sheets={pendingWorkbook?.sheets || []}
+            onConfirm={handleUnifiedImportConfirm}
+            onCancel={handleUnifiedImportCancel}
+          />
+        </Suspense>
+      )}
 
       {/* Unified Add Data Modal (Paste Data + Daily Choice + Missing Codes + All Excel Formats) */}
-      <AddDataModal
-        isOpen={isAddDataModalOpen}
-        onClose={() => setIsAddDataModalOpen(false)}
-        existingDailies={availableDailies}
-        hasExistingInvoices={invoices.length > 0}
-        nextRowId={invoices.reduce((max, r) => Math.max(max, r._id), 0) + 1}
-        onConfirmPaste={handleConfirmAddPastedData}
-        onSelectExcelFile={handleOpenFileFlow}
-      />
+      {isAddDataModalOpen && (
+        <Suspense fallback={null}>
+          <AddDataModal
+            isOpen={isAddDataModalOpen}
+            onClose={() => setIsAddDataModalOpen(false)}
+            existingDailies={availableDailies}
+            hasExistingInvoices={invoices.length > 0}
+            nextRowId={invoices.reduce((max, r) => Math.max(max, r._id), 0) + 1}
+            onConfirmPaste={handleConfirmAddPastedData}
+            onSelectExcelFile={handleOpenFileFlow}
+          />
+        </Suspense>
+      )}
 
       {/* Safe Supabase Batched Upsert Modal (Excel & Pasted Shipments) */}
-      <ExcelUpsertModal
-        isOpen={pendingUpsert !== null}
-        sourceLabel={pendingUpsert?.sourceLabel || ""}
+      {pendingUpsert !== null && (
+        <Suspense fallback={null}>
+          <ExcelUpsertModal
+            isOpen={pendingUpsert !== null}
+            sourceLabel={pendingUpsert?.sourceLabel || ""}
         rawRows={pendingUpsert?.rawRows || []}
         importedRowStyles={pendingUpsert?.importedRowStyles}
         defaultDaily={pendingUpsert?.defaultDaily || ""}
@@ -9373,61 +9476,75 @@ export default function App() {
           );
         }}
       />
+        </Suspense>
+      )}
 
       {/* Fast Before/After Confirmation Modal for Bulk Actions */}
-      <BulkConfirmModal
-        isOpen={pendingBulkConfirm !== null}
-        title={
-          pendingBulkConfirm?.target === "modal"
-            ? "تأكيد التحديث الجماعي للشحنات"
-            : "تأكيد تعديل الشحنات المحددة"
-        }
-        items={pendingBulkConfirm?.items || []}
-        pendingRep={pendingBulkConfirm?.repName}
-        pendingStatus={pendingBulkConfirm?.statusName}
-        onConfirm={executePendingBulkConfirm}
-        onCancel={() => setPendingBulkConfirm(null)}
-      />
+      {pendingBulkConfirm !== null && (
+        <Suspense fallback={null}>
+          <BulkConfirmModal
+            isOpen={pendingBulkConfirm !== null}
+            title={
+              pendingBulkConfirm?.target === "modal"
+                ? "تأكيد التحديث الجماعي للشحنات"
+                : "تأكيد تعديل الشحنات المحددة"
+            }
+            items={pendingBulkConfirm?.items || []}
+            pendingRep={pendingBulkConfirm?.repName}
+            pendingStatus={pendingBulkConfirm?.statusName}
+            onConfirm={executePendingBulkConfirm}
+            onCancel={() => setPendingBulkConfirm(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Before/After Confirmation Modal for Cell Edits, Colors, Fill-Down & Paste */}
-      <EditConfirmModal
-        pending={pendingTableEdit}
-        onConfirm={() => {
-          if (!pendingTableEdit) return;
-          const action = pendingTableEdit.onConfirm;
-          setPendingTableEdit(null);
-          action();
-        }}
-        onCancel={() => {
-          if (!pendingTableEdit) return;
-          const cancelAction = pendingTableEdit.onCancel;
-          setPendingTableEdit(null);
-          cancelAction?.();
-        }}
-      />
+      {pendingTableEdit !== null && (
+        <Suspense fallback={null}>
+          <EditConfirmModal
+            pending={pendingTableEdit}
+            onConfirm={() => {
+              if (!pendingTableEdit) return;
+              const action = pendingTableEdit.onConfirm;
+              setPendingTableEdit(null);
+              action();
+            }}
+            onCancel={() => {
+              if (!pendingTableEdit) return;
+              const cancelAction = pendingTableEdit.onCancel;
+              setPendingTableEdit(null);
+              cancelAction?.();
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Mandatory Price Input Modal for "تعديل سعر" and "شحن" Status Transitions */}
-      <PriceInputModal
-        pending={pendingPriceInput}
-        onConfirm={(priceByRowId) => {
-          if (!pendingPriceInput) return;
-          const action = pendingPriceInput.onConfirm;
-          setPendingPriceInput(null);
-          action(priceByRowId);
-        }}
-        onCancel={() => {
-          if (!pendingPriceInput) return;
-          const cancelAction = pendingPriceInput.onCancel;
-          setPendingPriceInput(null);
-          cancelAction?.();
-        }}
-      />
+      {pendingPriceInput !== null && (
+        <Suspense fallback={null}>
+          <PriceInputModal
+            pending={pendingPriceInput}
+            onConfirm={(priceByRowId) => {
+              if (!pendingPriceInput) return;
+              const action = pendingPriceInput.onConfirm;
+              setPendingPriceInput(null);
+              action(priceByRowId);
+            }}
+            onCancel={() => {
+              if (!pendingPriceInput) return;
+              const cancelAction = pendingPriceInput.onCancel;
+              setPendingPriceInput(null);
+              cancelAction?.();
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* In-App Delete Confirmation Modal with Password Verification */}
       <AnimatePresence>
         {isDeleteConfirmOpen && (
           <div
-            className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+            className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-950/65"
             onClick={() => {
               if (!isVerifyingDeletePassword) {
                 setIsDeleteConfirmOpen(false);
@@ -9577,26 +9694,30 @@ export default function App() {
       </AnimatePresence>
 
       {/* Verified Database Delete Progress Modal */}
-      <DeleteProgressModal
-        state={deleteProgress}
-        onClose={() =>
-          setDeleteProgress((prev) => ({
-            ...prev,
-            isOpen: false,
-          }))
-        }
-        onRetryRemaining={() => {
-          if (deleteProgress.remainingRows.length > 0) {
-            runVerifiedBulkDelete(deleteProgress.remainingRows);
-          }
-        }}
-      />
+      {deleteProgress.isOpen && (
+        <Suspense fallback={null}>
+          <DeleteProgressModal
+            state={deleteProgress}
+            onClose={() =>
+              setDeleteProgress((prev) => ({
+                ...prev,
+                isOpen: false,
+              }))
+            }
+            onRetryRemaining={() => {
+              if (deleteProgress.remainingRows.length > 0) {
+                runVerifiedBulkDelete(deleteProgress.remainingRows);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Hold Reason Modal (for supervisors clicking "معلق" on selected shipments) */}
       {isHoldModalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[115] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans"
+            className="fixed inset-0 z-[115] bg-slate-950/65 flex items-center justify-center p-4 font-sans"
             dir="rtl"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget && !isSubmittingHold) {
@@ -9732,7 +9853,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -12, scale: 0.96 }}
               transition={{ duration: 0.14 }}
-              className="px-4 py-2 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 text-xs font-bold shadow-lg backdrop-blur-md flex items-center gap-2"
+              className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold shadow-lg flex items-center gap-2"
               dir="rtl"
             >
               <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600 shrink-0" />

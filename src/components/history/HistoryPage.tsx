@@ -832,7 +832,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Single Revert Confirmation Modal */}
       {pendingRevert && (
         <div
-          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[130] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/68 z-[130] flex items-center justify-center p-4"
           dir="rtl"
           onClick={() => setPendingRevert(null)}
         >
@@ -970,7 +970,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Bulk Revert Confirmation Modal */}
       {isBulkConfirmOpen && (
         <div
-          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[130] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/68 z-[130] flex items-center justify-center p-4"
           dir="rtl"
           onClick={() => !isRevertingBulk && setIsBulkConfirmOpen(false)}
         >
@@ -1080,7 +1080,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Password-Verified Bulk Delete History Modal (Manager / Admin Only) */}
       {isBulkDeleteOpen && canDelete && (
         <div
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[135] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/72 z-[135] flex items-center justify-center p-4"
           dir="rtl"
           onClick={closeBulkDeleteModal}
         >

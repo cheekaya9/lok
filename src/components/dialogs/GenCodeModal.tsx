@@ -24,7 +24,7 @@ export const GenCodeModal: React.FC<GenCodeModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[105] flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-black/72 z-[105] flex items-center justify-center p-4">
       <motion.div 
         initial={{ scale: 0.95, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}

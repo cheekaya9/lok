@@ -118,7 +118,7 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[128] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[128] bg-slate-950/65 flex items-center justify-center p-4"
       onClick={onCancel}
       dir="rtl"
     >

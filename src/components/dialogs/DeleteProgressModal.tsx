@@ -104,7 +104,7 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-950/72"
       dir="rtl"
     >
       <div
@@ -186,7 +186,7 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
 
             <div className="w-full h-3.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden p-0.5">
               <div
-                className={`h-full rounded-full transition-all duration-300 ${
+                className={`h-full rounded-full transition-all duration-150 ${
                   state.phase === "success"
                     ? "bg-emerald-500"
                     : state.phase === "error"

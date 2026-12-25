@@ -174,7 +174,7 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
     <AnimatePresence>
       {pending && (
         <div
-          className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/65"
           dir="rtl"
           onClick={handleTriggerBlockedClose}
         >

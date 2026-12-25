@@ -55,7 +55,7 @@ export const BulkConfirmModal: React.FC<BulkConfirmModalProps> = ({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/65"
           onClick={onCancel}
           dir="rtl"
         >

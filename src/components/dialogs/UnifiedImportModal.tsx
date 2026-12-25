@@ -202,7 +202,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[110] flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 bg-black/72 z-[110] flex items-center justify-center p-3 sm:p-4"
       onClick={onCancel}
     >
       <motion.div

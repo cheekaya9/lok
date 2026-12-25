@@ -412,7 +412,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[125] flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 bg-black/65 z-[125] flex items-center justify-center p-2 sm:p-4"
       dir="rtl"
     >
       <div
@@ -1026,7 +1026,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
       {/* Per-Row Delete Confirmation Modal */}
       {pendingDeleteRow && (
         <div
-          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[135] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/68 z-[135] flex items-center justify-center p-4"
           dir="rtl"
           onClick={() => setPendingDeleteRow(null)}
         >

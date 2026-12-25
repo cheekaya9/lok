@@ -843,7 +843,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       {/* Add / Edit Account Modal */}
       {isFormOpen && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[130] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 z-[130] flex items-center justify-center p-4"
           dir="rtl"
           onClick={closeFormModal}
         >
@@ -998,7 +998,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       {/* Delete Confirmation Modal */}
       {pendingDelete && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[135] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 z-[135] flex items-center justify-center p-4"
           dir="rtl"
           onClick={() => !isDeleting && setPendingDelete(null)}
         >

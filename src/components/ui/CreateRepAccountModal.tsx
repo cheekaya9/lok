@@ -102,7 +102,7 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans"
+      className="fixed inset-0 z-[110] bg-slate-950/65 flex items-center justify-center p-4 font-sans"
       dir="rtl"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose();

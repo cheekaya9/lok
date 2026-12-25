@@ -28,11 +28,28 @@ export default defineConfig(() => {
       },
     },
     build: {
+      target: 'es2020',
       rollupOptions: {
         external: [
           '@tauri-apps/api/core',
           '@tauri-apps/api/tauri'
-        ]
+        ],
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('xlsx')) return 'vendor-xlsx';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
+            if (id.includes('html5-qrcode')) return 'vendor-scanner';
+            if (id.includes('qrcode')) return 'vendor-qrcode';
+            if (id.includes('jszip')) return 'vendor-jszip';
+            if (id.includes('@supabase/')) return 'vendor-supabase';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('framer-motion') || id.includes('/motion/')) return 'vendor-motion';
+            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+              return 'vendor-react';
+            }
+          }
+        }
       }
     },
     server: {
