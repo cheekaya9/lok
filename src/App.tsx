@@ -191,6 +191,9 @@ import { generateShipmentCode } from "./utils/invoiceMapper";
 const QrModal = lazy(() =>
   import("./components/qr/QrModal").then((m) => ({ default: m.QrModal }))
 );
+const AiAssistantModal = lazy(() =>
+  import("./components/ai/AiAssistantModal").then((m) => ({ default: m.AiAssistantModal }))
+);
 import {
   normalizeArabic,
   normalizePhone,
@@ -1684,6 +1687,7 @@ export default function App() {
 
   // Barcode / QR Scanner Modal (rep-free with independent daily scope & Bulk Update-style selection)
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
   const [qrScannedRows, setQrScannedRows] = useState<InvoiceRow[]>([]);
   const [qrError, setQrError] = useState<string>("");
   const [qrSuccess, setQrSuccess] = useState<string>("");
@@ -6333,13 +6337,16 @@ export default function App() {
         <head>
           <title>طباعة بوليصات الفواتير</title>
           <style>
-            @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@600;700;800&family=Tajawal:wght@400;500;700&display=swap');
             body { 
-              font-family: 'Cairo', sans-serif; 
+              font-family: 'Tajawal', 'Noto Kufi Arabic', sans-serif; 
               direction: rtl; 
               padding: 20px; 
               background: #fff;
               color: #000;
+            }
+            h1, h2, h3, .header {
+              font-family: 'Noto Kufi Arabic', 'Tajawal', sans-serif;
             }
             .grid {
               display: grid;
@@ -7312,6 +7319,18 @@ export default function App() {
 
         {/* Global Action Tools */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* AI Assistant Trigger Button */}
+          <button
+            type="button"
+            onClick={() => setIsAiModalOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title="المساعد الذكي — اسأل عن أي شيء"
+            aria-label="فتح المساعد الذكي"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">المساعد الذكي</span>
+          </button>
+
           {/* Internet Connection Status Indicator */}
           <div
             role="status"
@@ -10360,6 +10379,26 @@ export default function App() {
               pendingPriceInput !== null ||
               createRepModalTarget !== null
             }
+          />
+        </Suspense>
+      )}
+
+      {/* AI Assistant Modal (100% Local In-App Engine) */}
+      {isAiModalOpen && (
+        <Suspense fallback={null}>
+          <AiAssistantModal
+            isOpen={isAiModalOpen}
+            onClose={() => setIsAiModalOpen(false)}
+            dailyMode={dailyMode}
+            selectedDailies={selectedDailies}
+            dailySummaries={dailySummaries}
+            invoices={invoices}
+            filteredInvoices={filteredInvoices}
+            isFilterActive={isFilterActive}
+            history={history}
+            repAccounts={dbRepAccounts}
+            senderShippingRates={senderShippingRates}
+            repCommissionRates={repCommissionRates}
           />
         </Suspense>
       )}

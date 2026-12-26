@@ -1,17 +1,17 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
 @import "tailwindcss";
 
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Cairo", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Noto Kufi Arabic", "Tajawal", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Tajawal", "Noto Kufi Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-weight-normal: 600;
-  --font-weight-medium: 700;
+  --font-weight-normal: 500;
+  --font-weight-medium: 500;
   --font-weight-semibold: 700;
-  --font-weight-bold: 800;
+  --font-weight-bold: 700;
   --font-weight-extrabold: 800;
-  --font-weight-black: 900;
+  --font-weight-black: 800;
 }
 
 @layer base {
@@ -19,35 +19,59 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   body {
     font-family: var(--font-sans);
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.5;
-    letter-spacing: 0.005em;
+    letter-spacing: 0;
   }
 
-  /* Keep shipment rows inside tables clean, balanced, and easy to scan */
-  tbody {
-    --font-weight-normal: 400;
-    --font-weight-medium: 500;
-    --font-weight-semibold: 600;
-    --font-weight-bold: 700;
-    --font-weight-extrabold: 700;
-    --font-weight-black: 800;
-    font-family: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, system-ui, sans-serif;
-    font-weight: 400;
+  /* Distinctive geometric display face for headings, buttons, and table headers */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: 0;
   }
 
+  button,
+  thead th {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+  }
+
+  input,
+  select,
+  textarea {
+    font-family: var(--font-sans);
+    letter-spacing: 0;
+  }
+
+  /* Keep dense shipment rows ultra-clean, crisp, and effortless to scan */
+  tbody,
   tbody td {
-    font-family: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-sans);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   table td,
   table th {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Optical clarity in dark mode without breaking Arabic cursive ligatures */
+  .dark body {
+    -webkit-font-smoothing: subpixel-antialiased;
   }
 }
 
