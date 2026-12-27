@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   Search,
   FileSpreadsheet,
+  FileText,
   UploadCloud,
   Download,
   Save,
@@ -81,6 +82,7 @@ import type { UnifiedImportConfirmPayload } from "./components/dialogs/UnifiedIm
 import type { AddPastedDataPayload } from "./components/dialogs/AddDataModal";
 import type { BulkChangePreviewItem } from "./components/dialogs/BulkConfirmModal";
 import { StatusDropdown } from "./components/ui/StatusDropdown";
+import { ColumnValueControl, type ColumnOption } from "./components/ui/ColumnValueControl";
 import { RepAccountDropdown } from "./components/ui/RepAccountDropdown";
 import { CreateRepAccountModal } from "./components/ui/CreateRepAccountModal";
 import { LightShippingLogo } from "./components/ui/LightShippingLogo";
@@ -94,6 +96,10 @@ import type {
   PriceInputModalItem,
 } from "./components/dialogs/PriceInputModal";
 import type { DeleteProgressState } from "./components/dialogs/DeleteProgressModal";
+import type {
+  BulkUpdateProgressItem,
+  BulkUpdateProgressState,
+} from "./components/dialogs/BulkUpdateProgressModal";
 
 const MobileScanner = lazy(() =>
   import("./components/MobileScanner").then((m) => ({ default: m.MobileScanner }))
@@ -143,6 +149,11 @@ const PriceInputModal = lazy(() =>
 const DeleteProgressModal = lazy(() =>
   import("./components/dialogs/DeleteProgressModal").then((m) => ({ default: m.DeleteProgressModal }))
 );
+const BulkUpdateProgressModal = lazy(() =>
+  import("./components/dialogs/BulkUpdateProgressModal").then((m) => ({
+    default: m.BulkUpdateProgressModal,
+  }))
+);
 import { LoginPage } from "./components/auth/LoginPage";
 import {
   AppUserProfile,
@@ -173,6 +184,7 @@ import {
   type SenderShippingOptions,
 } from "./utils/senderShipping";
 import {
+  BULK_UPDATE_BATCH_SIZE,
   DELETE_BATCH_SIZE,
   DailyArchiveMode,
   DailySummaries,
@@ -185,9 +197,17 @@ import {
   isAbortError,
   sortDailySummaryItems,
   updateInvoiceFields,
+  updateInvoicesBatchVerified,
   verifyInvoicesStillExist,
+  verifyInvoicesUpdatedInDb,
 } from "./utils/invoicesApi";
-import { generateShipmentCode } from "./utils/invoiceMapper";
+import {
+  NUMERIC_DB_COLUMNS,
+  ROW_TO_DB_COLUMNS,
+  parseNumericValue,
+  rowToDb,
+} from "./utils/invoiceMapper";
+import { exportShipmentsToPdf } from "./utils/pdfExport";
 const QrModal = lazy(() =>
   import("./components/qr/QrModal").then((m) => ({ default: m.QrModal }))
 );
@@ -214,6 +234,10 @@ import {
 import { EXCEL_ACCEPT_ATTRIBUTE } from "./utils/excelAccept";
 import type { SheetMetadata } from "./utils/excelImport";
 import type { CellColorStyle, ImportedRowStyleData } from "./utils/excelStyles";
+import {
+  enhanceWorkbookBytesWithExcelTable,
+  uint8ToBase64,
+} from "./utils/xlsxTableEnhance";
 
 import { isTauriAvailable, exportExcelFilesToDesktop, openExportFolder, invokeTauri } from "./utils/tauriExport";
 import { enableDraggableModals } from "./utils/enableDraggableModals";
@@ -1334,51 +1358,67 @@ export default function App() {
     localStorage.setItem("fatori_current_page", currentPage.toString());
   }, [currentPage]);
 
-  // Sync horizontal scrolling between the top dummy scrollbar and the main table container (rAF-throttled)
+  // Whether the shipments table (and its top auxiliary scrollbar) is currently mounted in the DOM
+  const isShipmentsTableMounted =
+    isAuthenticated &&
+    activePage === "shipments" &&
+    !isDataLoading &&
+    !dataError &&
+    invoices.length > 0;
+
+  // Sync horizontal scrolling between the top auxiliary scrollbar and the main table container
   useEffect(() => {
-    if (activePage !== "shipments") return;
+    if (!isShipmentsTableMounted) return;
     const topScroll = topScrollRef.current;
     const tableContainer = tableContainerRef.current;
     if (!topScroll || !tableContainer) return;
 
-    let rafId = 0;
-    let source: "top" | "container" | null = null;
+    let activeSource: "top" | "container" | null = null;
+    let clearSourceTimer = 0;
 
-    const flush = () => {
-      rafId = 0;
-      if (source === "top") {
-        tableContainer.scrollLeft = topScroll.scrollLeft;
-      } else if (source === "container") {
-        topScroll.scrollLeft = tableContainer.scrollLeft;
-      }
-      source = null;
+    const scheduleUnlock = () => {
+      window.clearTimeout(clearSourceTimer);
+      clearSourceTimer = window.setTimeout(() => {
+        activeSource = null;
+      }, 60);
     };
 
     const handleTopScroll = () => {
-      if (source === "container") return;
-      source = "top";
-      if (!rafId) rafId = window.requestAnimationFrame(flush);
+      if (activeSource === "container") return;
+      activeSource = "top";
+      if (Math.abs(tableContainer.scrollLeft - topScroll.scrollLeft) > 0.5) {
+        tableContainer.scrollLeft = topScroll.scrollLeft;
+      }
+      scheduleUnlock();
     };
 
     const handleContainerScroll = () => {
-      if (source === "top") return;
-      source = "container";
-      if (!rafId) rafId = window.requestAnimationFrame(flush);
+      if (activeSource === "top") return;
+      activeSource = "container";
+      if (Math.abs(topScroll.scrollLeft - tableContainer.scrollLeft) > 0.5) {
+        topScroll.scrollLeft = tableContainer.scrollLeft;
+      }
+      scheduleUnlock();
     };
+
+    // Align initial horizontal position when mounting/re-mounting
+    if (Math.abs(topScroll.scrollLeft - tableContainer.scrollLeft) > 0.5) {
+      topScroll.scrollLeft = tableContainer.scrollLeft;
+    }
 
     topScroll.addEventListener("scroll", handleTopScroll, { passive: true });
     tableContainer.addEventListener("scroll", handleContainerScroll, { passive: true });
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(clearSourceTimer);
       topScroll.removeEventListener("scroll", handleTopScroll);
       tableContainer.removeEventListener("scroll", handleContainerScroll);
     };
-  }, [activePage, colConfigs.length, quickRepColWidth, currentPage]);
+  }, [isShipmentsTableMounted, colConfigs.length, quickRepColWidth, currentPage]);
 
-  // Keep the scrollWidth of the table synchronized (rAF-throttled)
+  // Keep the scrollWidth of the top auxiliary scrollbar matched to the table's exact scrollable range
   useEffect(() => {
-    if (activePage !== "shipments") return;
+    if (!isShipmentsTableMounted) return;
     const container = tableContainerRef.current;
     if (!container) return;
 
@@ -1387,13 +1427,25 @@ export default function App() {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        const nextWidth = container.scrollWidth;
+        const topEl = topScrollRef.current;
+        const vScrollbarWidth = topEl
+          ? Math.max(0, topEl.clientWidth - container.clientWidth)
+          : 0;
+        const nextWidth = container.scrollWidth + vScrollbarWidth;
         setTableScrollWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+        if (topEl && Math.abs(topEl.scrollLeft - container.scrollLeft) > 0.5) {
+          topEl.scrollLeft = container.scrollLeft;
+        }
       });
     };
 
     const observer = new ResizeObserver(updateWidth);
     observer.observe(container);
+
+    const topEl = topScrollRef.current;
+    if (topEl) {
+      observer.observe(topEl);
+    }
 
     const tableEl = container.querySelector("table");
     if (tableEl) {
@@ -1402,13 +1454,15 @@ export default function App() {
 
     updateWidth();
     const t1 = window.setTimeout(updateWidth, 120);
+    const t2 = window.setTimeout(updateWidth, 350);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       window.clearTimeout(t1);
+      window.clearTimeout(t2);
     };
-  }, [activePage, invoices.length, colConfigs, quickRepColWidth, currentPage, sidebarCollapsed]);
+  }, [isShipmentsTableMounted, invoices.length, colConfigs, quickRepColWidth, currentPage, sidebarCollapsed]);
 
   // Sync sidebar states to storage
   useEffect(() => {
@@ -1534,6 +1588,8 @@ export default function App() {
   const [bulkModalSelectedIds, setBulkModalSelectedIds] = useState<Set<number>>(new Set());
   const [bulkModalSelectedRepInput, setBulkModalSelectedRepInput] = useState<string>("");
   const [bulkModalSelectedStatusInput, setBulkModalSelectedStatusInput] = useState<string>("");
+  const [bulkModalCustomCol, setBulkModalCustomCol] = useState<string>("daily");
+  const [bulkModalCustomVal, setBulkModalCustomVal] = useState<string>("");
 
   // Independent Daily (active/archived multi-select) & Rep filter states inside Bulk Update modal
   const [bulkDailyMode, setBulkDailyMode] = useState<DailyArchiveMode>("active");
@@ -1554,6 +1610,8 @@ export default function App() {
   const [quickRepName, setQuickRepName] = useState<string>("");
   const [bulkRepName, setBulkRepName] = useState<string>("");
   const [bulkStatusName, setBulkStatusName] = useState<string>("");
+  const [bulkCustomCol, setBulkCustomCol] = useState<string>("daily");
+  const [bulkCustomVal, setBulkCustomVal] = useState<string>("");
   const [dbRepAccounts, setDbRepAccounts] = useState<UserAccountRow[]>([]);
   const [isLoadingDbRepAccounts, setIsLoadingDbRepAccounts] = useState<boolean>(false);
   const [dbRepAccountsError, setDbRepAccountsError] = useState<string>("");
@@ -1594,6 +1652,8 @@ export default function App() {
     target: "main" | "modal" | "qr";
     repName: string;
     statusName: string;
+    customCol?: string;
+    customVal?: string;
     items: BulkChangePreviewItem[];
     priceMap?: Record<number, string>;
   } | null>(null);
@@ -1614,6 +1674,20 @@ export default function App() {
     statusText: "",
     errors: [],
     remainingRows: [],
+  });
+  const [bulkUpdateProgress, setBulkUpdateProgress] = useState<BulkUpdateProgressState>({
+    isOpen: false,
+    phase: "preparing",
+    target: "main",
+    batchSummaryLabel: "",
+    total: 0,
+    processed: 0,
+    updatedCount: 0,
+    verifiedCount: 0,
+    failedCount: 0,
+    statusText: "",
+    errors: [],
+    remainingItems: [],
   });
   const [openColorPicker, setOpenColorPicker] = useState<"bg" | "text" | null>(null);
   const [openToolbarColorPicker, setOpenToolbarColorPicker] = useState<"bg" | "text" | null>(null);
@@ -1701,6 +1775,8 @@ export default function App() {
   const [qrModalSelectedIds, setQrModalSelectedIds] = useState<Set<number>>(new Set());
   const [qrModalSelectedRepInput, setQrModalSelectedRepInput] = useState<string>("");
   const [qrModalSelectedStatusInput, setQrModalSelectedStatusInput] = useState<string>("");
+  const [qrModalCustomCol, setQrModalCustomCol] = useState<string>("daily");
+  const [qrModalCustomVal, setQrModalCustomVal] = useState<string>("");
 
   useEffect(() => {
     if (isQrModalOpen && isAuthenticated) {
@@ -1729,6 +1805,8 @@ export default function App() {
     setQrModalSelectedIds(new Set());
     setQrModalSelectedRepInput("");
     setQrModalSelectedStatusInput("");
+    setQrModalCustomCol("daily");
+    setQrModalCustomVal("");
     if (dailyMode === "active" && selectedDailies.length > 0) {
       setQrSelectedDailies([...selectedDailies]);
     } else if (dailySummaries.active.length > 0) {
@@ -3061,6 +3139,8 @@ export default function App() {
     setBulkModalSelectedIds(new Set());
     setBulkModalSelectedRepInput("");
     setBulkModalSelectedStatusInput("");
+    setBulkModalCustomCol("daily");
+    setBulkModalCustomVal("");
   }, [isBulkUpdateModalOpen, bulkUpdateMatchedInvoices]);
 
   // Clear staged main bar inputs and color popover when selection becomes empty
@@ -3068,6 +3148,8 @@ export default function App() {
     if (selectedRowIds.size === 0) {
       setBulkRepName("");
       setBulkStatusName("");
+      setBulkCustomCol("daily");
+      setBulkCustomVal("");
       setOpenColorPicker(null);
     }
   }, [selectedRowIds.size]);
@@ -3099,6 +3181,8 @@ export default function App() {
     if (bulkModalSelectedIds.size === 0) {
       setBulkModalSelectedRepInput("");
       setBulkModalSelectedStatusInput("");
+      setBulkModalCustomCol("daily");
+      setBulkModalCustomVal("");
     }
   }, [bulkModalSelectedIds.size]);
 
@@ -3515,6 +3599,21 @@ export default function App() {
       colConfigs.find((c) => c.key === colKey)?.label ||
       INITIAL_COLUMNS.find((c) => c.key === colKey)?.label ||
       colKey,
+    [colConfigs]
+  );
+
+  const editableColumnOptions = useMemo<ColumnOption[]>(
+    () =>
+      colConfigs
+        .filter(
+          (c) =>
+            !c.key.startsWith("_") &&
+            c.key !== "quickRep" &&
+            c.key !== "event" &&
+            c.key !== "employeeName" &&
+            c.key in ROW_TO_DB_COLUMNS
+        )
+        .map((c) => ({ key: c.key, label: c.label })),
     [colConfigs]
   );
 
@@ -4183,15 +4282,21 @@ export default function App() {
     statusName: string,
     targetIds: Set<number>,
     priceMap?: Record<number, string>,
-    sourceRows?: InvoiceRow[]
+    sourceRows?: InvoiceRow[],
+    customCol?: string,
+    customVal?: string
   ): BulkChangePreviewItem[] => {
     const items: BulkChangePreviewItem[] = [];
     const adjustedLabel = getColumnDisplayLabel("adjustedPrice");
     const rows = sourceRows || invoices;
+    const cleanCustomCol = (customCol || "").trim();
+    const cleanCustomVal = (customVal || "").trim();
 
     rows.forEach((r) => {
       if (!targetIds.has(r._id)) return;
       const changes: BulkChangePreviewItem["changes"] = [];
+      let statusChangedAdjusted = false;
+      let statusChangedReason = false;
 
       if (repName) {
         const oldRep = (r.rep || "").trim();
@@ -4217,6 +4322,7 @@ export default function App() {
           changes.push({ field: "الحالة", before: oldStatus, after: statusName });
         }
         if (resolved.adjustedPrice !== prevAdjusted) {
+          statusChangedAdjusted = true;
           changes.push({
             field: adjustedLabel,
             before: prevAdjusted,
@@ -4224,11 +4330,30 @@ export default function App() {
           });
         }
         if (resolved.statusReason !== prevReason) {
+          statusChangedReason = true;
           changes.push({
             field: "سبب الحالة",
             before: prevReason,
             after: resolved.statusReason,
           });
+        }
+      }
+
+      if (cleanCustomCol && cleanCustomVal) {
+        const alreadyHandled =
+          (cleanCustomCol === "rep" && Boolean(repName)) ||
+          (cleanCustomCol === "status" && Boolean(statusName)) ||
+          (cleanCustomCol === "adjustedPrice" && statusChangedAdjusted) ||
+          (cleanCustomCol === "statusReason" && statusChangedReason);
+        if (!alreadyHandled) {
+          const oldVal = String((r as Record<string, any>)[cleanCustomCol] ?? "").trim();
+          if (oldVal !== cleanCustomVal) {
+            changes.push({
+              field: getColumnDisplayLabel(cleanCustomCol),
+              before: oldVal,
+              after: cleanCustomVal,
+            });
+          }
         }
       }
 
@@ -4249,11 +4374,33 @@ export default function App() {
   const openBulkConfirmPreview = (
     target: "main" | "modal" | "qr",
     rawRepName: string,
-    rawStatusName: string
+    rawStatusName: string,
+    rawCustomCol?: string,
+    rawCustomVal?: string
   ) => {
     const repName = (rawRepName || "").trim();
     const statusName = (rawStatusName || "").trim();
-    if (!repName && !statusName) return;
+    const customCol = (rawCustomCol || "").trim();
+    const customVal = (rawCustomVal || "").trim();
+    const hasCustom = customCol !== "" && customVal !== "";
+    if (!repName && !statusName && !hasCustom) return;
+
+    if (hasCustom) {
+      const dbCol = ROW_TO_DB_COLUMNS[customCol];
+      if (!dbCol) {
+        showToast("العمود المحدد غير قابل للتعديل.");
+        return;
+      }
+      if (NUMERIC_DB_COLUMNS.has(dbCol)) {
+        const parsed = parseNumericValue(customVal);
+        if (parsed.error) {
+          showToast(
+            `قيمة رقمية غير صالحة في عمود «${getColumnDisplayLabel(customCol)}»: "${customVal}"`
+          );
+          return;
+        }
+      }
+    }
 
     const targetIds = new Set<number>(
       Array.from(
@@ -4294,11 +4441,21 @@ export default function App() {
           targetStatus: statusName,
           items: buildPricePromptItems(promptRows, statusName),
           onConfirm: (priceByRowId) => {
-            const items = buildBulkPreviewItems(repName, statusName, targetIds, priceByRowId, sourceRows);
+            const items = buildBulkPreviewItems(
+              repName,
+              statusName,
+              targetIds,
+              priceByRowId,
+              sourceRows,
+              hasCustom ? customCol : undefined,
+              hasCustom ? customVal : undefined
+            );
             setPendingBulkConfirm({
               target,
               repName,
               statusName,
+              customCol: hasCustom ? customCol : undefined,
+              customVal: hasCustom ? customVal : undefined,
               items,
               priceMap: priceByRowId,
             });
@@ -4308,31 +4465,386 @@ export default function App() {
       }
     }
 
-    const items = buildBulkPreviewItems(repName, statusName, targetIds, undefined, sourceRows);
-    setPendingBulkConfirm({ target, repName, statusName, items });
+    const items = buildBulkPreviewItems(
+      repName,
+      statusName,
+      targetIds,
+      undefined,
+      sourceRows,
+      hasCustom ? customCol : undefined,
+      hasCustom ? customVal : undefined
+    );
+    setPendingBulkConfirm({
+      target,
+      repName,
+      statusName,
+      customCol: hasCustom ? customCol : undefined,
+      customVal: hasCustom ? customVal : undefined,
+      items,
+    });
+  };
+
+  const runVerifiedBulkUpdate = (
+    itemsToUpdate: BulkUpdateProgressItem[],
+    target: "main" | "modal" | "qr",
+    batchSummaryLabel: string
+  ) => {
+    if (itemsToUpdate.length === 0) return;
+
+    const total = itemsToUpdate.length;
+    setBulkUpdateProgress({
+      isOpen: true,
+      phase: "preparing",
+      target,
+      batchSummaryLabel,
+      total,
+      processed: 0,
+      updatedCount: 0,
+      verifiedCount: 0,
+      failedCount: 0,
+      statusText: `جاري تجهيز وتجميع ${total.toLocaleString("en-US")} شحنة للتحديث السريع...`,
+      errors: [],
+      remainingItems: itemsToUpdate,
+    });
+
+    (async () => {
+      const errors: string[] = [];
+      const addUniqueError = (msg: string) => {
+        const clean = msg.trim();
+        if (!clean) return;
+        if (errors.length < 40 && !errors.includes(clean)) {
+          errors.push(clean);
+        } else if (errors.length === 40 && !errors.includes("تم إخفاء بقية الأخطاء المتكررة.")) {
+          errors.push("تم إخفاء بقية الأخطاء المتكررة.");
+        }
+      };
+
+      const itemById = new Map<number, BulkUpdateProgressItem>();
+      itemsToUpdate.forEach((it) => itemById.set(it.id, it));
+
+      // Phase 1: Convert patches to DB payloads and group identical payloads into bulk batches
+      const groups = new Map<
+        string,
+        { dbPatch: Record<string, any>; items: BulkUpdateProgressItem[] }
+      >();
+      const allColsToVerify = new Set<string>();
+      const preparedEntries: Array<{ id: number; expectedDbPatch: Record<string, any> }> = [];
+      const prepareFailedIds = new Set<number>();
+      let touchesDaily = false;
+
+      for (let i = 0; i < itemsToUpdate.length; i++) {
+        const item = itemsToUpdate[i];
+        try {
+          const dbPatch = rowToDb(item.patch);
+          const keys = Object.keys(dbPatch);
+          if (keys.length === 0) {
+            prepareFailedIds.add(item.id);
+            continue;
+          }
+          keys.forEach((k) => {
+            allColsToVerify.add(k);
+            if (k === "اليومية") touchesDaily = true;
+          });
+          preparedEntries.push({ id: item.id, expectedDbPatch: dbPatch });
+
+          const sortedSignatureObj: Record<string, any> = {};
+          keys.sort().forEach((k) => {
+            sortedSignatureObj[k] = dbPatch[k];
+          });
+          const signature = JSON.stringify(sortedSignatureObj);
+          const existingGroup = groups.get(signature);
+          if (existingGroup) {
+            existingGroup.items.push(item);
+          } else {
+            groups.set(signature, { dbPatch, items: [item] });
+          }
+        } catch (err: any) {
+          prepareFailedIds.add(item.id);
+          const code = item.snapshot.code ? ` [${item.snapshot.code}]` : "";
+          addUniqueError(`تعذر تجهيز الشحنة${code}: ${err?.message || String(err)}`);
+        }
+      }
+
+      const groupCount = groups.size;
+      setBulkUpdateProgress((prev) => ({
+        ...prev,
+        phase: "updating",
+        processed: 0,
+        failedCount: prepareFailedIds.size,
+        statusText: `جاري تحديث ${preparedEntries.length.toLocaleString("en-US")} شحنة ضمن ${groupCount.toLocaleString("en-US")} دفعة سريعة...`,
+        errors: [...errors],
+      }));
+
+      // Helper: execute a chunk update with automatic retry and recursive split on error
+      // so one duplicate-key/constraint row never blocks the other 149 valid rows in its chunk
+      const confirmedUpdatedIds = new Set<number>();
+      const failedUpdateIds = new Set<number>(prepareFailedIds);
+      let processedUpdateCount = prepareFailedIds.size;
+
+      const formatRowError = (item: BulkUpdateProgressItem, err: any): string => {
+        const codeLabel = item.snapshot.code ? `كود ${item.snapshot.code}` : `#${item.id}`;
+        const rawCode = err?.code || "";
+        const msg = err?.message || String(err);
+        if (rawCode === "23505" || msg.includes("duplicate key") || msg.includes("unique")) {
+          return `${codeLabel}: تعارض قيمة مكررة (اليومية + كود الشحنة موجود مسبقاً).`;
+        }
+        return `${codeLabel}: ${msg}`;
+      };
+
+      const runChunkWithSplit = async (
+        chunkItems: BulkUpdateProgressItem[],
+        dbPatch: Record<string, any>
+      ): Promise<void> => {
+        if (chunkItems.length === 0) return;
+        const ids = chunkItems.map((it) => it.id);
+
+        try {
+          const updated = await updateInvoicesBatchVerified(ids, dbPatch);
+          updated.forEach((id) => confirmedUpdatedIds.add(id));
+          processedUpdateCount += chunkItems.length;
+          setBulkUpdateProgress((prev) => ({
+            ...prev,
+            phase: "updating",
+            processed: Math.min(total, processedUpdateCount),
+            updatedCount: confirmedUpdatedIds.size,
+            statusText: `جاري الحفظ في القاعدة: ${Math.min(total, processedUpdateCount).toLocaleString("en-US")} / ${total.toLocaleString("en-US")}`,
+          }));
+          return;
+        } catch (err: any) {
+          const isUniqueOrConstraint =
+            err?.code === "23505" ||
+            err?.code === "23503" ||
+            err?.code === "23514" ||
+            err?.code === "22P02";
+
+          // Retry transient errors once on the same chunk
+          if (!isUniqueOrConstraint) {
+            await new Promise((res) => window.setTimeout(res, 300));
+            try {
+              const updatedRetry = await updateInvoicesBatchVerified(ids, dbPatch);
+              updatedRetry.forEach((id) => confirmedUpdatedIds.add(id));
+              processedUpdateCount += chunkItems.length;
+              setBulkUpdateProgress((prev) => ({
+                ...prev,
+                phase: "updating",
+                processed: Math.min(total, processedUpdateCount),
+                updatedCount: confirmedUpdatedIds.size,
+                statusText: `جاري الحفظ في القاعدة: ${Math.min(total, processedUpdateCount).toLocaleString("en-US")} / ${total.toLocaleString("en-US")}`,
+              }));
+              return;
+            } catch {
+              // Fall through to split strategy
+            }
+          }
+
+          if (chunkItems.length === 1) {
+            failedUpdateIds.add(chunkItems[0].id);
+            processedUpdateCount += 1;
+            addUniqueError(formatRowError(chunkItems[0], err));
+            setBulkUpdateProgress((prev) => ({
+              ...prev,
+              phase: "updating",
+              processed: Math.min(total, processedUpdateCount),
+              updatedCount: confirmedUpdatedIds.size,
+              failedCount: failedUpdateIds.size,
+              statusText: `جاري الحفظ في القاعدة: ${Math.min(total, processedUpdateCount).toLocaleString("en-US")} / ${total.toLocaleString("en-US")}`,
+              errors: [...errors],
+            }));
+            return;
+          }
+
+          // Split into smaller sub-batches (e.g. 150 -> 25 -> 1)
+          const subSize = chunkItems.length > 25 ? 25 : 1;
+          for (let j = 0; j < chunkItems.length; j += subSize) {
+            await runChunkWithSplit(chunkItems.slice(j, j + subSize), dbPatch);
+          }
+        }
+      };
+
+      // Phase 2: Run batched updates for every group
+      for (const group of groups.values()) {
+        for (let i = 0; i < group.items.length; i += BULK_UPDATE_BATCH_SIZE) {
+          const chunk = group.items.slice(i, i + BULK_UPDATE_BATCH_SIZE);
+          await runChunkWithSplit(chunk, group.dbPatch);
+        }
+      }
+
+      // Phase 3: Directly read back ALL prepared rows from Supabase to prove every single row saved safely
+      setBulkUpdateProgress((prev) => ({
+        ...prev,
+        phase: "verifying",
+        processed: 0,
+        statusText: `جاري التحقق المباشر من قاعدة البيانات (${preparedEntries.length.toLocaleString("en-US")} شحنة)...`,
+      }));
+
+      let verifiedIds = new Set<number>();
+      let verificationSucceeded = false;
+
+      if (preparedEntries.length > 0) {
+        try {
+          const verifyResult = await verifyInvoicesUpdatedInDb(
+            preparedEntries,
+            Array.from(allColsToVerify),
+            (checked, verifyTotal) => {
+              setBulkUpdateProgress((prev) => ({
+                ...prev,
+                phase: "verifying",
+                processed: checked,
+                verifiedCount: prev.verifiedCount,
+                statusText: `جاري التحقق المباشر من القاعدة: ${checked.toLocaleString("en-US")} / ${verifyTotal.toLocaleString("en-US")}`,
+              }));
+            }
+          );
+          verifiedIds = verifyResult.verifiedIds;
+          verificationSucceeded = true;
+
+          if (verifyResult.mismatchedIds.size > 0) {
+            const sample = Array.from(verifyResult.mismatchedIds)
+              .slice(0, 5)
+              .map((id) => itemById.get(id)?.snapshot.code || `#${id}`)
+              .join("، ");
+            addUniqueError(
+              `لم تتطابق قيم ${verifyResult.mismatchedIds.size.toLocaleString("en-US")} شحنة في قاعدة البيانات بعد التحديث (قد تكون صلاحيات RLS تمنع تعديلها أو حدث تعارض): ${sample}`
+            );
+          }
+          if (verifyResult.missingIds.size > 0) {
+            addUniqueError(
+              `تعذر العثور على ${verifyResult.missingIds.size.toLocaleString("en-US")} شحنة أثناء التحقق من قاعدة البيانات (ربما حُذفت).`
+            );
+          }
+        } catch (err: any) {
+          verificationSucceeded = false;
+          // Fall back to IDs explicitly returned by .select("id") if final read failed
+          verifiedIds = confirmedUpdatedIds;
+          addUniqueError(
+            err?.message || "تعذر إتمام التحقق النهائي من قاعدة البيانات."
+          );
+        }
+      }
+
+      // Commit ONLY rows verified updated in DB to local state, history, and modifiedCells
+      const verifiedItems = itemsToUpdate.filter((it) => verifiedIds.has(it.id));
+      const remainingItems = itemsToUpdate.filter((it) => !verifiedIds.has(it.id));
+
+      if (verifiedItems.length > 0) {
+        const updatedMap = new Map(verifiedItems.map((it) => [it.id, it.updated]));
+        setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+        if (target === "modal" && !isBulkSameScopeAsMain) {
+          setBulkLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+        }
+        if (target === "qr") {
+          if (!isQrSameScopeAsMain) {
+            setQrLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+          }
+          setQrScannedRows((prev) => prev.map((r) => updatedMap.get(r._id) || r));
+        }
+
+        const okModEntries: Array<{ key: string; oldVal: string }> = [];
+        const okHistoryEntries: ActionHistoryEntry[] = [];
+        verifiedItems.forEach((it) => {
+          okModEntries.push(...it.modKeys);
+          okHistoryEntries.push(...it.entries);
+        });
+
+        if (okModEntries.length > 0) {
+          setModifiedCells((prevMod) => {
+            const copy = { ...prevMod };
+            okModEntries.forEach(({ key, oldVal }) => {
+              if (!(key in copy)) copy[key] = oldVal;
+            });
+            return copy;
+          });
+        }
+        if (okHistoryEntries.length > 0) {
+          setHistory((prev) => [...prev, ...okHistoryEntries]);
+        }
+
+        if (touchesDaily) {
+          fetchDailySummaries()
+            .then((freshSummaries) => setDailySummaries(freshSummaries))
+            .catch(() => {});
+        }
+      }
+
+      if (remainingItems.length === 0 && verificationSucceeded) {
+        if (target === "main") {
+          setSelectedRowIds(new Set());
+          setBulkRepName("");
+          setBulkStatusName("");
+          setBulkCustomCol("daily");
+          setBulkCustomVal("");
+        } else if (target === "qr") {
+          setQrModalSelectedIds(new Set());
+          setQrModalSelectedRepInput("");
+          setQrModalSelectedStatusInput("");
+          setQrModalCustomCol("daily");
+          setQrModalCustomVal("");
+        } else {
+          setBulkModalSelectedIds(new Set());
+          setBulkModalSelectedRepInput("");
+          setBulkModalSelectedStatusInput("");
+          setBulkModalCustomCol("daily");
+          setBulkModalCustomVal("");
+        }
+
+        setBulkUpdateProgress({
+          isOpen: true,
+          phase: "success",
+          target,
+          batchSummaryLabel,
+          total,
+          processed: total,
+          updatedCount: confirmedUpdatedIds.size,
+          verifiedCount: verifiedItems.length,
+          failedCount: 0,
+          statusText: `تم تحديث والتحقق من ${verifiedItems.length.toLocaleString("en-US")} شحنة بنجاح 100%`,
+          errors: [],
+          remainingItems: [],
+        });
+        showToast(
+          `تم حفظ والتحقق من تحديث ${verifiedItems.length.toLocaleString("en-US")} شحنة بأمان`
+        );
+      } else {
+        setBulkUpdateProgress({
+          isOpen: true,
+          phase: "error",
+          target,
+          batchSummaryLabel,
+          total,
+          processed: total,
+          updatedCount: confirmedUpdatedIds.size,
+          verifiedCount: verifiedItems.length,
+          failedCount: remainingItems.length,
+          statusText: `تم تأكيد ${verifiedItems.length.toLocaleString("en-US")} وتبقي ${remainingItems.length.toLocaleString("en-US")} شحنة بدون تأكيد`,
+          errors,
+          remainingItems,
+        });
+        showToast(
+          `تم تأكيد ${verifiedItems.length.toLocaleString("en-US")} شحنة وتبقي ${remainingItems.length.toLocaleString("en-US")} شحنة بدون تأكيد`
+        );
+      }
+    })();
   };
 
   const executePendingBulkConfirm = () => {
     if (!pendingBulkConfirm) return;
-    const { target, repName, statusName, items, priceMap } = pendingBulkConfirm;
+    const { target, repName, statusName, customCol, customVal, items, priceMap } =
+      pendingBulkConfirm;
     if (items.length === 0) {
       setPendingBulkConfirm(null);
       return;
     }
 
+    const cleanCustomCol = (customCol || "").trim();
+    const cleanCustomVal = (customVal || "").trim();
+    const hasCustom = cleanCustomCol !== "" && cleanCustomVal !== "";
+    const customColLabel = hasCustom ? getColumnDisplayLabel(cleanCustomCol) : "";
+
     const targetIds = new Set(items.map((i) => i.id));
     setPendingBulkConfirm(null);
 
     runWithSupervisor(async () => {
-      const modUpdates: Record<string, string> = {};
-      const historyEntries: ActionHistoryEntry[] = [];
-      const rowSnapshots = new Map<number, InvoiceRow>();
-      const pendingPatches: Array<{
-        id: number;
-        patch: Partial<InvoiceRow>;
-        updated: InvoiceRow;
-        entries: ActionHistoryEntry[];
-      }> = [];
+      const pendingItems: BulkUpdateProgressItem[] = [];
       const bulkEventLabel =
         target === "modal"
           ? "تعديل جماعي (أكواد)"
@@ -4346,22 +4858,27 @@ export default function App() {
           ? qrSourceInvoices
           : invoices;
 
+      const labelParts = new Set<string>();
+
       sourceRows.forEach((r) => {
         if (!targetIds.has(r._id)) return;
-        rowSnapshots.set(r._id, r);
 
         let nextRep = r.rep;
         let nextStatus = r.status;
         let nextAdjusted = String(r.adjustedPrice || "");
         let nextReason = String(r.statusReason || "");
+        let statusChangedAdjusted = false;
+        let statusChangedReason = false;
+        let appliedCustom = false;
         const eventParts: string[] = [];
+        const modKeys: Array<{ key: string; oldVal: string }> = [];
         const patch: Partial<InvoiceRow> = {
           employeeName: supervisorNameRef.current,
         };
         const rowEntries: ActionHistoryEntry[] = [];
 
         if (repName && (r.rep || "").trim() !== repName) {
-          modUpdates[`${r._id}_rep`] = r.rep;
+          modKeys.push({ key: `${r._id}_rep`, oldVal: r.rep });
           rowEntries.push(
             buildHistoryEntry({
               actionType: "bulk_update",
@@ -4377,6 +4894,7 @@ export default function App() {
           nextRep = repName;
           patch.rep = repName;
           eventParts.push("مندوب");
+          labelParts.add("المندوب");
         }
 
         if (statusName) {
@@ -4395,7 +4913,7 @@ export default function App() {
           nextReason = resolved.statusReason;
 
           if (oldStatus !== statusName) {
-            modUpdates[`${r._id}_status`] = r.status;
+            modKeys.push({ key: `${r._id}_status`, oldVal: r.status });
             rowEntries.push(
               buildHistoryEntry({
                 actionType: "bulk_update",
@@ -4411,9 +4929,11 @@ export default function App() {
             nextStatus = statusName;
             patch.status = statusName;
             eventParts.push("حالة");
+            labelParts.add("الحالة");
           }
           if (nextAdjusted !== prevAdjusted) {
-            modUpdates[`${r._id}_adjustedPrice`] = prevAdjusted;
+            statusChangedAdjusted = true;
+            modKeys.push({ key: `${r._id}_adjustedPrice`, oldVal: prevAdjusted });
             rowEntries.push(
               buildHistoryEntry({
                 actionType: "bulk_update",
@@ -4428,10 +4948,43 @@ export default function App() {
             );
             patch.adjustedPrice = nextAdjusted;
             eventParts.push("المدفوع");
+            labelParts.add("المدفوع");
           }
           if (nextReason !== prevReason) {
-            modUpdates[`${r._id}_statusReason`] = prevReason;
+            statusChangedReason = true;
+            modKeys.push({ key: `${r._id}_statusReason`, oldVal: prevReason });
             patch.statusReason = nextReason;
+          }
+        }
+
+        if (hasCustom) {
+          const alreadyHandled =
+            (cleanCustomCol === "rep" && Boolean(repName)) ||
+            (cleanCustomCol === "status" && Boolean(statusName)) ||
+            (cleanCustomCol === "adjustedPrice" && statusChangedAdjusted) ||
+            (cleanCustomCol === "statusReason" && statusChangedReason);
+          if (!alreadyHandled) {
+            const oldCustomRaw = String((r as Record<string, any>)[cleanCustomCol] ?? "");
+            const oldCustomVal = oldCustomRaw.trim();
+            if (oldCustomVal !== cleanCustomVal) {
+              modKeys.push({ key: `${r._id}_${cleanCustomCol}`, oldVal: oldCustomRaw });
+              rowEntries.push(
+                buildHistoryEntry({
+                  actionType: "bulk_update",
+                  row: r,
+                  id: r._id,
+                  col: cleanCustomCol,
+                  colLabel: customColLabel,
+                  oldVal: oldCustomVal,
+                  newVal: cleanCustomVal,
+                  eventLabel: bulkEventLabel,
+                })
+              );
+              (patch as Record<string, any>)[cleanCustomCol] = cleanCustomVal;
+              appliedCustom = true;
+              eventParts.push(customColLabel);
+              labelParts.add(customColLabel);
+            }
           }
         }
 
@@ -4453,96 +5006,29 @@ export default function App() {
           employeeName: supervisorNameRef.current,
           event: patch.event,
         };
+        if (appliedCustom) {
+          (updated as Record<string, any>)[cleanCustomCol] = cleanCustomVal;
+        }
         updated._search = buildSearchIndex(updated);
 
-        pendingPatches.push({ id: r._id, patch, updated, entries: rowEntries });
-      });
-
-      if (pendingPatches.length === 0) return;
-
-      const updatedMap = new Map(pendingPatches.map((p) => [p.id, p.updated]));
-      setInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
-      if (target === "modal" && !isBulkSameScopeAsMain) {
-        setBulkLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
-      }
-      if (target === "qr") {
-        if (!isQrSameScopeAsMain) {
-          setQrLoadedInvoices((prev) => prev.map((r) => updatedMap.get(r._id) || r));
-        }
-        setQrScannedRows((prev) => prev.map((r) => updatedMap.get(r._id) || r));
-      }
-
-      const failedIds = new Set<number>();
-      let firstErr = "";
-
-      for (const p of pendingPatches) {
-        try {
-          await updateInvoiceFields(p.id, p.patch);
-          historyEntries.push(...p.entries);
-        } catch (err: any) {
-          failedIds.add(p.id);
-          if (!firstErr) firstErr = err?.message || String(err);
-        }
-      }
-
-      if (failedIds.size > 0) {
-        setInvoices((prev) =>
-          prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
-        );
-        if (target === "modal" && !isBulkSameScopeAsMain) {
-          setBulkLoadedInvoices((prev) =>
-            prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
-          );
-        }
-        if (target === "qr") {
-          if (!isQrSameScopeAsMain) {
-            setQrLoadedInvoices((prev) =>
-              prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
-            );
-          }
-          setQrScannedRows((prev) =>
-            prev.map((r) => (failedIds.has(r._id) ? rowSnapshots.get(r._id) || r : r))
-          );
-        }
-        showToast(
-          `فشل تحديث ${failedIds.size} شحنة في القاعدة (تم إرجاع قيمها): ${firstErr}`
-        );
-      } else {
-        showToast(`تم حفظ التحديث الجماعي لـ ${pendingPatches.length} شحنة`);
-      }
-
-      const okModUpdates: Record<string, string> = {};
-      Object.entries(modUpdates).forEach(([k, v]) => {
-        const rid = Number(k.split("_")[0]);
-        if (!failedIds.has(rid)) okModUpdates[k] = v;
-      });
-      if (Object.keys(okModUpdates).length > 0) {
-        setModifiedCells((prevMod) => {
-          const copy = { ...prevMod };
-          Object.entries(okModUpdates).forEach(([k, v]) => {
-            if (!(k in copy)) copy[k] = v;
-          });
-          return copy;
+        pendingItems.push({
+          id: r._id,
+          patch,
+          updated,
+          snapshot: r,
+          entries: rowEntries,
+          modKeys,
         });
-      }
+      });
 
-      if (historyEntries.length > 0) {
-        setHistory((prev) => [...prev, ...historyEntries]);
-      }
+      if (pendingItems.length === 0) return;
 
-      if (target === "main") {
-        setSelectedRowIds(new Set());
-        setBulkRepName("");
-        setBulkStatusName("");
-      } else if (target === "qr") {
-        setQrModalSelectedIds(new Set());
-        setQrModalSelectedRepInput("");
-        setQrModalSelectedStatusInput("");
-      } else {
-        setBulkModalSelectedIds(new Set());
-        setBulkModalSelectedRepInput("");
-        setBulkModalSelectedStatusInput("");
-      }
+      const summaryTitle =
+        labelParts.size > 0
+          ? `جاري تحديث (${Array.from(labelParts).join(" + ")}) والتحقق من القاعدة`
+          : "جاري التحديث والتحقق من قاعدة البيانات";
+
+      runVerifiedBulkUpdate(pendingItems, target, summaryTitle);
     });
   };
 
@@ -5330,6 +5816,7 @@ export default function App() {
         isBulkUpdateModalOpen ||
         isDeleteConfirmOpen ||
         deleteProgress.isOpen ||
+        bulkUpdateProgress.isOpen ||
         isAddDataModalOpen ||
         pendingBulkConfirm !== null ||
         pendingPriceInput !== null ||
@@ -5455,6 +5942,7 @@ export default function App() {
     isBulkUpdateModalOpen,
     isDeleteConfirmOpen,
     deleteProgress.isOpen,
+    bulkUpdateProgress.isOpen,
     isAddDataModalOpen,
     pendingBulkConfirm,
     pendingPriceInput,
@@ -5944,51 +6432,77 @@ export default function App() {
     setIsGenCodeModalOpen(false);
 
     runWithSupervisor(async () => {
-      const existingCodes = new Set<string>(
-        invoices.map((r) => (r.code || "").trim()).filter(Boolean)
-      );
+      const existingCodesByDaily = new Map<string, Set<string>>();
+      invoices.forEach((r) => {
+        const daily = (r.daily || "").trim();
+        const code = (r.code || "").trim();
+        if (!code) return;
+        if (!existingCodesByDaily.has(daily)) existingCodesByDaily.set(daily, new Set());
+        existingCodesByDaily.get(daily)!.add(code);
+      });
+
       const targets = invoices.filter((r) => !r.code || !r.code.trim());
       if (targets.length === 0) return;
 
       const generatedMap = new Map<number, string>();
-      targets.forEach((r) => {
-        generatedMap.set(r._id, generateShipmentCode(existingCodes));
-      });
-
       const okEntries: ActionHistoryEntry[] = [];
       const okMods: Record<string, string> = {};
       const succeededIds = new Map<number, string>();
       let failedCount = 0;
       let firstErr = "";
 
+      const eligibleTargets: InvoiceRow[] = [];
+      targets.forEach((r) => {
+        const daily = (r.daily || "").trim();
+        const idCode = String(r._id);
+        const dailyCodes = existingCodesByDaily.get(daily);
+        if (dailyCodes?.has(idCode)) {
+          failedCount++;
+          if (!firstErr) {
+            firstErr = `الكود "${idCode}" مستخدم مسبقاً في اليومية "${daily || "-"}"`;
+          }
+          return;
+        }
+        if (!existingCodesByDaily.has(daily)) existingCodesByDaily.set(daily, new Set());
+        existingCodesByDaily.get(daily)!.add(idCode);
+        generatedMap.set(r._id, idCode);
+        eligibleTargets.push(r);
+      });
+
       setIsLoading(true);
       try {
-        for (const r of targets) {
-          const autoCode = generatedMap.get(r._id)!;
-          try {
-            await updateInvoiceFields(r._id, {
-              code: autoCode,
-              employeeName: supervisorNameRef.current,
-              event: "توليد كود تلقائي",
-            });
-            succeededIds.set(r._id, autoCode);
-            okMods[`${r._id}_code`] = r.code || "";
-            okEntries.push(
-              buildHistoryEntry({
-                actionType: "code_gen",
-                row: { ...r, code: autoCode },
-                id: r._id,
-                col: "code",
-                colLabel: getColumnDisplayLabel("code"),
-                oldVal: r.code || "",
-                newVal: autoCode,
-                eventLabel: "توليد كود تلقائي",
-              })
-            );
-          } catch (err: any) {
-            failedCount++;
-            if (!firstErr) firstErr = err?.message || String(err);
-          }
+        const CONCURRENCY = 10;
+        for (let i = 0; i < eligibleTargets.length; i += CONCURRENCY) {
+          const chunk = eligibleTargets.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            chunk.map(async (r) => {
+              const autoCode = generatedMap.get(r._id)!;
+              try {
+                await updateInvoiceFields(r._id, {
+                  code: autoCode,
+                  employeeName: supervisorNameRef.current,
+                  event: "توليد كود تلقائي (id)",
+                });
+                succeededIds.set(r._id, autoCode);
+                okMods[`${r._id}_code`] = r.code || "";
+                okEntries.push(
+                  buildHistoryEntry({
+                    actionType: "code_gen",
+                    row: { ...r, code: autoCode },
+                    id: r._id,
+                    col: "code",
+                    colLabel: getColumnDisplayLabel("code"),
+                    oldVal: r.code || "",
+                    newVal: autoCode,
+                    eventLabel: "توليد كود تلقائي (id)",
+                  })
+                );
+              } catch (err: any) {
+                failedCount++;
+                if (!firstErr) firstErr = err?.message || String(err);
+              }
+            })
+          );
         }
 
         if (succeededIds.size > 0) {
@@ -6000,7 +6514,7 @@ export default function App() {
                 ...r,
                 code: newCode,
                 employeeName: supervisorNameRef.current,
-                event: "توليد كود تلقائي",
+                event: "توليد كود تلقائي (id)",
               };
               updated._search = buildSearchIndex(updated);
               return updated;
@@ -6025,7 +6539,107 @@ export default function App() {
     });
   };
 
-  // Export ONLY the visible (filtered) invoices to Excel file
+  // Export ONLY the visible (filtered) invoices to a crisp RTL Arabic PDF report
+  const exportVisiblePdf = async () => {
+    if (filteredInvoices.length === 0) {
+      showToast("لا توجد شحنات ظاهرة لتصديرها إلى PDF.");
+      setIsExportDropdownOpen(false);
+      return;
+    }
+    setIsExportDropdownOpen(false);
+    setIsLoading(true);
+    try {
+      const visibleCols = colConfigs.filter((c) => c.visible && c.key !== "quickRep");
+      const exportCols =
+        visibleCols.length > 0
+          ? visibleCols
+          : colConfigs.filter((c) => c.key !== "quickRep");
+
+      await exportShipmentsToPdf({
+        rows: filteredInvoices,
+        columns: exportCols.map((c) => ({ key: c.key, label: c.label })),
+        title: "تقرير الشحنات الظاهرة",
+        subtitle: fileName || "",
+      });
+      showToast('اختر "حفظ بتنسيق PDF / Save as PDF" من نافذة الطباعة لحفظ الملف.');
+    } catch (err: any) {
+      showToast("تعذر تصدير ملف PDF: " + (err?.message || err));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Helpers to guarantee valid Excel (.xlsx) exports that open cleanly in Microsoft Excel
+  const sanitizeExcelFileName = (rawName: string, fallback: string): string => {
+    const withoutExt = String(rawName || "")
+      .trim()
+      .replace(/\.(xlsx|xlsm|xlsb|xls|csv)$/i, "");
+    const cleaned = withoutExt
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ")
+      .replace(/-+/g, "-")
+      .replace(/^[.\s-]+|[.\s-]+$/g, "")
+      .slice(0, 120)
+      .trim();
+    return `${cleaned || fallback}.xlsx`;
+  };
+
+  const sanitizeExcelCellValue = (val: unknown): string => {
+    if (val === null || val === undefined) return "";
+    // Remove illegal XML 1.0 control chars and enforce Excel's 32,767 char per-cell limit
+    const cleaned = String(val).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
+    return cleaned.length > 32767 ? cleaned.slice(0, 32767) : cleaned;
+  };
+
+  const downloadXlsxBytes = (bytes: Uint8Array, safeFileName: string) => {
+    const blob = new Blob([bytes.slice()], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = safeFileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const buildEnhancedXlsxBytes = async (
+    XLSXMod: typeof import("xlsx"),
+    headers: string[],
+    rowsAoa: string[][],
+    colWidthsPx: number[],
+    tableName: string
+  ): Promise<Uint8Array> => {
+    const aoa: string[][] = [
+      headers.map((h) => sanitizeExcelCellValue(h)),
+      ...rowsAoa,
+    ];
+    const ws = XLSXMod.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = colWidthsPx.map((wpx) => ({
+      wpx: Math.max(85, Math.min(320, wpx)),
+    }));
+    const wb = XLSXMod.utils.book_new();
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSXMod.utils.book_append_sheet(wb, ws, "الشحنات");
+
+    const rawArrayBuf = XLSXMod.write(wb, {
+      bookType: "xlsx",
+      type: "array",
+      compression: true,
+    }) as ArrayBuffer;
+
+    return await enhanceWorkbookBytesWithExcelTable(
+      rawArrayBuf,
+      headers.map((h) => sanitizeExcelCellValue(h)),
+      rowsAoa.length,
+      tableName
+    );
+  };
+
+  // Export ONLY the visible (filtered) invoices to a real styled Excel Table (.xlsx)
   const saveWorkToDevice = async () => {
     if (filteredInvoices.length === 0) {
       alert("لا توجد شحنات ظاهرة لتصديرها.");
@@ -6034,33 +6648,47 @@ export default function App() {
     setIsLoading(true);
     try {
       const XLSX = await import("xlsx");
-      // Export ONLY VISIBLE invoices
-      const ws = XLSX.utils.json_to_sheet(
-        filteredInvoices.map((r) => {
-          const cleanRow: Record<string, any> = {};
-          colConfigs.forEach((col) => {
-            if (col.key === "quickRep") return;
-            cleanRow[col.label] = (r as any)[col.key] || "";
-          });
-          return cleanRow;
-        })
+      const exportCols = colConfigs.filter((col) => col.key !== "quickRep");
+      const usedHeaders = new Set<string>();
+      const headersWithKeys = exportCols.map((col) => {
+        const baseLabel = (col.label || col.key).trim() || col.key;
+        let header = baseLabel;
+        let suffix = 2;
+        while (usedHeaders.has(header.toLowerCase())) {
+          header = `${baseLabel}_${suffix++}`;
+        }
+        usedHeaders.add(header.toLowerCase());
+        return { key: col.key, header, width: col.width || 120 };
+      });
+
+      const headers = headersWithKeys.map((h) => h.header);
+      const rowsAoa = filteredInvoices.map((r) =>
+        headersWithKeys.map((h) => sanitizeExcelCellValue((r as any)[h.key]))
       );
-      
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-      
+      const colWidthsPx = headersWithKeys.map((h) => h.width);
+
+      const enhancedBytes = await buildEnhancedXlsxBytes(
+        XLSX,
+        headers,
+        rowsAoa,
+        colWidthsPx,
+        "ShipmentsTable"
+      );
+
+      const rawBase = fileName ? `تصدير_الظاهر_${fileName}` : "تصدير_الظاهر_شحنات";
+      const safeFileName = sanitizeExcelFileName(rawBase, "تصدير_الظاهر_شحنات");
+
       if (isTauriAvailable()) {
-        const base64_data = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
-        const targetName = `تصدير_الظاهر_${fileName ? fileName.replace(/\.[^/.]+$/, "") : "شحنات_الظاهر"}.xlsx`;
-        const result = await exportExcelFilesToDesktop([{ name: targetName, base64_data }]);
+        const base64_data = uint8ToBase64(enhancedBytes);
+        const result = await exportExcelFilesToDesktop([{ name: safeFileName, base64_data }]);
         setTauriExportResult(result);
         setShowTauriSuccessAlert(true);
       } else {
-        XLSX.writeFile(wb, `تصدير_الظاهر_${fileName || "شحنات_الظاهر.xlsx"}`);
-        alert("تم حفظ التعديلات وتنزيل ملف الشحنات الظاهرة بنجاح.");
+        downloadXlsxBytes(enhancedBytes, safeFileName);
+        showToast(`تم تنزيل جدول الإكسل: ${safeFileName}`);
       }
     } catch (err: any) {
-      alert("تعذر حفظ وتنزيل الملف: " + err.message);
+      alert("تعذر حفظ وتنزيل الملف: " + (err?.message || err));
     } finally {
       setIsLoading(false);
       setIsExportDropdownOpen(false);
@@ -6073,11 +6701,13 @@ export default function App() {
       alert("لا توجد شحنات ظاهرة لتصديرها.");
       return;
     }
-    
+
     // Group only filtered status / visible invoices
     const grouped: Record<string, InvoiceRow[]> = {};
     filteredInvoices.forEach((row) => {
-      const groupVal = String((row as any)[divKey] || "").trim() || (divKey === "rep" ? "بدون مندوب" : "بدون راسل");
+      const groupVal =
+        String((row as any)[divKey] || "").trim() ||
+        (divKey === "rep" ? "بدون مندوب" : "بدون راسل");
       if (!grouped[groupVal]) grouped[groupVal] = [];
       grouped[groupVal].push(row);
     });
@@ -6089,94 +6719,113 @@ export default function App() {
     );
     if (!isConfirm) return;
 
-    const XLSX = await import("xlsx");
-    const filesToExport: { name: string; base64_data: string }[] = [];
+    setIsLoading(true);
+    try {
+      const XLSX = await import("xlsx");
+      const filesToExport: { name: string; base64_data: string }[] = [];
+      const browserFiles: Array<{ bytes: Uint8Array; name: string }> = [];
+      const usedFileNames = new Set<string>();
 
-    Object.entries(grouped).forEach(([groupName, rows]) => {
-      const ws = XLSX.utils.json_to_sheet(
-        rows.map((r) => {
-          const cleanRow: Record<string, any> = {};
-          if (divKey === "rep") {
-            const repColumns = [
-              { key: "m", label: "m" },
-              { key: "customerName", label: "اسم العميل" },
-              { key: "address", label: "العنوان" },
-              { key: "zone", label: "الزون" },
-              { key: "product", label: "المنتج" },
-              { key: "phone", label: "الهاتف" },
-              { key: "altPhone", label: "هاتف بديل" },
-              { key: "amount", label: "المبلغ" },
-              { key: "sender", label: "الراسل" },
-              { key: "code", label: "كود الشحنة" },
-              { key: "rep", label: "المندوب" },
-              { key: "status", label: "الحالة" },
-              { key: "statusReason", label: "سبب الحالة" },
-              { key: "adjustedPrice", label: "المدفوع" },
-              { key: "date", label: "التاريخ" },
-              { key: "repCommission", label: "عمولة المندوب" },
-              { key: "daily", label: "اليومية" }
+      const columns =
+        divKey === "rep"
+          ? [
+              { key: "m", label: "m", width: 65 },
+              { key: "customerName", label: "اسم العميل", width: 170 },
+              { key: "address", label: "العنوان", width: 210 },
+              { key: "zone", label: "الزون", width: 125 },
+              { key: "product", label: "المنتج", width: 145 },
+              { key: "phone", label: "الهاتف", width: 125 },
+              { key: "altPhone", label: "هاتف بديل", width: 125 },
+              { key: "amount", label: "المبلغ", width: 95 },
+              { key: "sender", label: "الراسل", width: 140 },
+              { key: "code", label: "كود الشحنة", width: 145 },
+              { key: "rep", label: "المندوب", width: 135 },
+              { key: "status", label: "الحالة", width: 115 },
+              { key: "statusReason", label: "سبب الحالة", width: 145 },
+              { key: "adjustedPrice", label: "المدفوع", width: 105 },
+              { key: "date", label: "التاريخ", width: 110 },
+              { key: "repCommission", label: "عمولة المندوب", width: 115 },
+              { key: "daily", label: "اليومية", width: 100 },
+            ]
+          : [
+              { key: "m", label: "m", width: 65 },
+              { key: "customerName", label: "اسم العميل", width: 170 },
+              { key: "address", label: "العنوان", width: 210 },
+              { key: "zone", label: "الزون", width: 125 },
+              { key: "product", label: "المنتج", width: 145 },
+              { key: "phone", label: "الهاتف", width: 125 },
+              { key: "altPhone", label: "هاتف بديل", width: 125 },
+              { key: "amount", label: "المبلغ", width: 95 },
+              { key: "sender", label: "الراسل", width: 140 },
+              { key: "code", label: "كود الشحنة", width: 145 },
+              { key: "rep", label: "المندوب", width: 135 },
+              { key: "status", label: "الحالة", width: 115 },
+              { key: "statusReason", label: "سبب الحالة", width: 145 },
+              { key: "adjustedPrice", label: "المدفوع", width: 105 },
+              { key: "date", label: "التاريخ", width: 110 },
+              { key: "net", label: "الصافي", width: 95 },
+              { key: "shipping", label: "الشحن", width: 95 },
+              { key: "closing", label: "التقفيل", width: 105 },
+              { key: "daily", label: "اليومية", width: 100 },
             ];
-            repColumns.forEach((col) => {
-              cleanRow[col.label] = (r as any)[col.key] || "";
-            });
-          } else {
-            const senderColumns = [
-              { key: "m", label: "m" },
-              { key: "customerName", label: "اسم العميل" },
-              { key: "address", label: "العنوان" },
-              { key: "zone", label: "الزون" },
-              { key: "product", label: "المنتج" },
-              { key: "phone", label: "الهاتف" },
-              { key: "altPhone", label: "هاتف بديل" },
-              { key: "amount", label: "المبلغ" },
-              { key: "sender", label: "الراسل" },
-              { key: "code", label: "كود الشحنة" },
-              { key: "rep", label: "المندوب" },
-              { key: "status", label: "الحالة" },
-              { key: "statusReason", label: "سبب الحالة" },
-              { key: "adjustedPrice", label: "المدفوع" },
-              { key: "date", label: "التاريخ" },
-              { key: "net", label: "الصافي" },
-              { key: "shipping", label: "الشحن" },
-              { key: "closing", label: "التقفيل" },
-              { key: "daily", label: "اليومية" }
-            ];
-            senderColumns.forEach((col) => {
-              cleanRow[col.label] = (r as any)[col.key] || "";
-            });
+
+      const headers = columns.map((c) => c.label);
+      const colWidthsPx = columns.map((c) => c.width);
+
+      const entries = Object.entries(grouped);
+      for (const [groupName, rows] of entries) {
+        const rowsAoa = rows.map((r) =>
+          columns.map((c) => sanitizeExcelCellValue((r as any)[c.key]))
+        );
+        const enhancedBytes = await buildEnhancedXlsxBytes(
+          XLSX,
+          headers,
+          rowsAoa,
+          colWidthsPx,
+          divKey === "rep" ? "RepShipmentsTable" : "SenderShipmentsTable"
+        );
+
+        let safeFileName = sanitizeExcelFileName(
+          groupName,
+          divKey === "rep" ? "بدون مندوب" : "بدون راسل"
+        );
+        if (usedFileNames.has(safeFileName)) {
+          const base = safeFileName.replace(/\.xlsx$/i, "");
+          let counter = 2;
+          while (usedFileNames.has(`${base}_${counter}.xlsx`)) {
+            counter++;
           }
-          return cleanRow;
-        })
-      );
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-      
-      if (isTauriAvailable()) {
-        const base64_data = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
-        filesToExport.push({
-          name: `${groupName}.xlsx`,
-          base64_data
-        });
-      } else {
-        XLSX.writeFile(wb, `${groupName}.xlsx`);
-      }
-    });
+          safeFileName = `${base}_${counter}.xlsx`;
+        }
+        usedFileNames.add(safeFileName);
 
-    if (isTauriAvailable() && filesToExport.length > 0) {
-      setIsLoading(true);
-      exportExcelFilesToDesktop(filesToExport)
-        .then((result) => {
-          setTauriExportResult(result);
-          setShowTauriSuccessAlert(true);
-        })
-        .catch((err) => {
-          alert("حدث خطأ أثناء التصدير للديسكتوب عبر توري: " + err.message);
-        })
-        .finally(() => {
-          setIsLoading(false);
-          setIsExportDropdownOpen(false);
-        });
-    } else {
+        if (isTauriAvailable()) {
+          filesToExport.push({
+            name: safeFileName,
+            base64_data: uint8ToBase64(enhancedBytes),
+          });
+        } else {
+          browserFiles.push({ bytes: enhancedBytes, name: safeFileName });
+        }
+      }
+
+      if (isTauriAvailable() && filesToExport.length > 0) {
+        const result = await exportExcelFilesToDesktop(filesToExport);
+        setTauriExportResult(result);
+        setShowTauriSuccessAlert(true);
+      } else if (browserFiles.length > 0) {
+        for (let i = 0; i < browserFiles.length; i++) {
+          downloadXlsxBytes(browserFiles[i].bytes, browserFiles[i].name);
+          if (i < browserFiles.length - 1) {
+            await new Promise((res) => window.setTimeout(res, 180));
+          }
+        }
+        showToast(`تم تنزيل ${browserFiles.length} ملف جدول إكسل (.xlsx) بنجاح`);
+      }
+    } catch (err: any) {
+      alert("حدث خطأ أثناء التصدير: " + (err?.message || err));
+    } finally {
+      setIsLoading(false);
       setIsExportDropdownOpen(false);
     }
   };
@@ -7643,87 +8292,6 @@ export default function App() {
                   </span>
                 )}
 
-                {/* Dynamic Configuration Modal */}
-                {isSidebarConfigOpen && (
-                  <div 
-                    className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center p-4"
-                    onClick={() => setIsSidebarConfigOpen(false)}
-                  >
-                    <div 
-                      className="w-full max-w-sm bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 text-right transform scale-100 transition-all"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-900 pb-3 mb-3">
-                        <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                          <Settings className="w-4 h-4 text-blue-500 shrink-0" />
-                          تخصيص الفلاتر الجانبية
-                        </span>
-                        <button 
-                          type="button"
-                          onClick={() => setIsSidebarConfigOpen(false)}
-                          aria-label="إغلاق"
-                          title="إغلاق"
-                          className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                      
-                      <div className="space-y-1.5 max-h-[350px] overflow-y-auto pr-1">
-                        {sidebarTabsConfig.map((tab, idx) => (
-                          <div key={tab.key} className="flex items-center justify-between bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-900 text-xs hover:border-slate-250 dark:hover:border-slate-800 transition-all">
-                            <label className="flex items-center gap-2 cursor-pointer select-none font-bold text-slate-800 dark:text-slate-100 text-[13px]">
-                              <input
-                                type="checkbox"
-                                checked={tab.visible}
-                                onChange={(e) => {
-                                  const copy = [...sidebarTabsConfig];
-                                  copy[idx].visible = e.target.checked;
-                                  setSidebarTabsConfig(copy);
-                                }}
-                                className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                              />
-                              <span>{tab.label}</span>
-                            </label>
-                            
-                            <div className="flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => {
-                                  const copy = [...sidebarTabsConfig];
-                                  const temp = copy[idx];
-                                  copy[idx] = copy[idx - 1];
-                                  copy[idx - 1] = temp;
-                                  setSidebarTabsConfig(copy);
-                                }}
-                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
-                                title="ترتيب لأعلى"
-                              >
-                                <ChevronUp className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === sidebarTabsConfig.length - 1}
-                                onClick={() => {
-                                  const copy = [...sidebarTabsConfig];
-                                  const temp = copy[idx];
-                                  copy[idx] = copy[idx + 1];
-                                  copy[idx + 1] = temp;
-                                  setSidebarTabsConfig(copy);
-                                }}
-                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
-                                title="ترتيب لأسفل"
-                              >
-                                <ChevronDown className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             </h3>
             <button
@@ -8005,6 +8573,15 @@ export default function App() {
                       >
                         <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                         <span>تصدير للراسل (الظاهر)</span>
+                      </button>
+                      <div className="h-px bg-slate-100 dark:bg-slate-800 my-0.5" />
+                      <button
+                        type="button"
+                        onClick={exportVisiblePdf}
+                        className="w-full text-right px-3 py-2 text-xs font-semibold text-slate-705 dark:text-slate-205 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg flex items-center gap-2 cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                        <span>تصدير PDF (الظاهر)</span>
                       </button>
                     </div>
                   )}
@@ -8487,8 +9064,8 @@ export default function App() {
               {/* Top auxiliary scrollbar */}
               <div 
                 ref={topScrollRef} 
-                className="shipments-top-scroll w-full overflow-x-auto overflow-y-hidden border-b border-slate-200 dark:border-slate-850 bg-slate-50/50 dark:bg-slate-900/20 shrink-0"
-                style={{ height: "16px", minHeight: "16px" }}
+                className="shipments-top-scroll w-full overflow-x-auto overflow-y-hidden border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/20 shrink-0"
+                style={{ height: "18px", minHeight: "18px" }}
                 dir="rtl"
               >
                 <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
@@ -9229,7 +9806,10 @@ export default function App() {
       {/* Floating Bottom Action Bar for collective selected items (properly centered) */}
       <AnimatePresence>
         {selectedRowIds.size > 0 && (() => {
-          const hasPendingChange = bulkRepName.trim() !== "" || bulkStatusName !== "";
+          const hasPendingChange =
+            bulkRepName.trim() !== "" ||
+            bulkStatusName !== "" ||
+            (bulkCustomCol !== "" && bulkCustomVal.trim() !== "");
           return (
             <div className="fixed bottom-5 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
               <motion.div
@@ -9237,7 +9817,7 @@ export default function App() {
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: 80, opacity: 0 }}
                 transition={{ duration: 0.12 }}
-                className="pointer-events-auto w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] px-4 py-3 flex flex-col lg:flex-row items-center justify-between gap-3 text-slate-800 dark:text-slate-100"
+                className="pointer-events-auto w-full max-w-6xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] px-4 py-3 flex flex-col lg:flex-row items-center justify-between gap-3 text-slate-800 dark:text-slate-100"
                 dir="rtl"
               >
                 <div className="flex items-center gap-2.5 shrink-0">
@@ -9247,7 +9827,7 @@ export default function App() {
                   <div className="leading-tight">
                     <h4 className="text-xs font-black text-slate-900 dark:text-white">شحنة محددة</h4>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                      اختر مندوب أو حالة ثم اضغط تنفيذ
+                      اختر مندوب أو حالة أو عمود وقيمة ثم اضغط تنفيذ
                     </p>
                   </div>
                 </div>
@@ -9283,7 +9863,19 @@ export default function App() {
                     />
                   </div>
 
-                  {/* زر التنفيذ يظهر عند اختيار مندوب أو حالة */}
+                  <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                  {/* اختيار رأس عمود وكتابة قيمة للتحديث الجماعي */}
+                  <ColumnValueControl
+                    columns={editableColumnOptions}
+                    selectedColumn={bulkCustomCol}
+                    onColumnChange={setBulkCustomCol}
+                    value={bulkCustomVal}
+                    onValueChange={setBulkCustomVal}
+                    accent="blue"
+                  />
+
+                  {/* زر التنفيذ يظهر عند اختيار مندوب أو حالة أو كتابة قيمة لعمود */}
                   <AnimatePresence>
                     {hasPendingChange && (
                       <motion.button
@@ -9292,7 +9884,15 @@ export default function App() {
                         exit={{ scale: 0.9, opacity: 0 }}
                         transition={{ duration: 0.1 }}
                         type="button"
-                        onClick={() => openBulkConfirmPreview("main", bulkRepName, bulkStatusName)}
+                        onClick={() =>
+                          openBulkConfirmPreview(
+                            "main",
+                            bulkRepName,
+                            bulkStatusName,
+                            bulkCustomCol,
+                            bulkCustomVal
+                          )
+                        }
                         className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-lg shadow-sm shadow-emerald-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
                         title="معاينة التعديلات قبل وبعد وتنفيذها"
                       >
@@ -10152,7 +10752,9 @@ export default function App() {
                 <AnimatePresence>
                   {bulkModalSelectedIds.size > 0 && (() => {
                     const hasModalPendingChange =
-                      bulkModalSelectedRepInput.trim() !== "" || bulkModalSelectedStatusInput !== "";
+                      bulkModalSelectedRepInput.trim() !== "" ||
+                      bulkModalSelectedStatusInput !== "" ||
+                      (bulkModalCustomCol !== "" && bulkModalCustomVal.trim() !== "");
                     return (
                       <div className="absolute bottom-3 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
                         <motion.div
@@ -10160,7 +10762,7 @@ export default function App() {
                           animate={{ y: 0, opacity: 1 }}
                           exit={{ y: 50, opacity: 0 }}
                           transition={{ duration: 0.12 }}
-                          className="pointer-events-auto w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col md:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
+                          className="pointer-events-auto w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col lg:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
                           dir="rtl"
                         >
                         <div className="flex items-center gap-2 shrink-0">
@@ -10169,7 +10771,7 @@ export default function App() {
                           </div>
                           <div className="leading-tight">
                             <h4 className="text-xs font-black text-slate-900 dark:text-white">شحنات محددة للتحديث</h4>
-                            <p className="text-[10px] text-slate-500 dark:text-slate-400">اختر مندوب أو حالة ثم اضغط تنفيذ</p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">اختر مندوب أو حالة أو عمود وقيمة ثم اضغط تنفيذ</p>
                           </div>
                         </div>
 
@@ -10206,7 +10808,20 @@ export default function App() {
                             />
                           </div>
 
-                          {/* زر التنفيذ يظهر عند اختيار مندوب أو حالة */}
+                          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                          {/* اختيار رأس عمود وكتابة قيمة للتحديث الجماعي */}
+                          <ColumnValueControl
+                            columns={editableColumnOptions}
+                            selectedColumn={bulkModalCustomCol}
+                            onColumnChange={setBulkModalCustomCol}
+                            value={bulkModalCustomVal}
+                            onValueChange={setBulkModalCustomVal}
+                            accent="indigo"
+                            compact
+                          />
+
+                          {/* زر التنفيذ يظهر عند اختيار مندوب أو حالة أو كتابة قيمة لعمود */}
                           <AnimatePresence>
                             {hasModalPendingChange && (
                               <motion.button
@@ -10219,7 +10834,9 @@ export default function App() {
                                   openBulkConfirmPreview(
                                     "modal",
                                     bulkModalSelectedRepInput,
-                                    bulkModalSelectedStatusInput
+                                    bulkModalSelectedStatusInput,
+                                    bulkModalCustomCol,
+                                    bulkModalCustomVal
                                   )
                                 }
                                 className="px-3.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black rounded-lg shadow-sm shadow-emerald-600/20 transition-all flex items-center gap-1 cursor-pointer"
@@ -10249,6 +10866,92 @@ export default function App() {
                   })()}
                 </AnimatePresence>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sidebar Quick Filters Config Modal (rendered at root level above all toolbars) */}
+      {isSidebarConfigOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-[120] flex items-center justify-center p-4"
+          dir="rtl"
+          onClick={() => setIsSidebarConfigOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 text-right transform scale-100 transition-all"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-900 pb-3 mb-3">
+              <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <Settings className="w-4 h-4 text-blue-500 shrink-0" />
+                تخصيص الفلاتر الجانبية
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsSidebarConfigOpen(false)}
+                aria-label="إغلاق"
+                title="إغلاق"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 max-h-[350px] overflow-y-auto pr-1">
+              {sidebarTabsConfig.map((tab, idx) => (
+                <div
+                  key={tab.key}
+                  className="flex items-center justify-between bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-900 text-xs hover:border-slate-250 dark:hover:border-slate-800 transition-all"
+                >
+                  <label className="flex items-center gap-2 cursor-pointer select-none font-bold text-slate-800 dark:text-slate-100 text-[13px]">
+                    <input
+                      type="checkbox"
+                      checked={tab.visible}
+                      onChange={(e) => {
+                        const copy = [...sidebarTabsConfig];
+                        copy[idx].visible = e.target.checked;
+                        setSidebarTabsConfig(copy);
+                      }}
+                      className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                    />
+                    <span>{tab.label}</span>
+                  </label>
+
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => {
+                        const copy = [...sidebarTabsConfig];
+                        const temp = copy[idx];
+                        copy[idx] = copy[idx - 1];
+                        copy[idx - 1] = temp;
+                        setSidebarTabsConfig(copy);
+                      }}
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
+                      title="ترتيب لأعلى"
+                    >
+                      <ChevronUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === sidebarTabsConfig.length - 1}
+                      onClick={() => {
+                        const copy = [...sidebarTabsConfig];
+                        const temp = copy[idx];
+                        copy[idx] = copy[idx + 1];
+                        copy[idx + 1] = temp;
+                        setSidebarTabsConfig(copy);
+                      }}
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
+                      title="ترتيب لأسفل"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -10359,11 +11062,18 @@ export default function App() {
             setSelectedRepInput={setQrModalSelectedRepInput}
             selectedStatusInput={qrModalSelectedStatusInput}
             setSelectedStatusInput={setQrModalSelectedStatusInput}
+            columnOptions={editableColumnOptions}
+            selectedCustomCol={qrModalCustomCol}
+            setSelectedCustomCol={setQrModalCustomCol}
+            selectedCustomVal={qrModalCustomVal}
+            setSelectedCustomVal={setQrModalCustomVal}
             onExecuteSelection={() =>
               openBulkConfirmPreview(
                 "qr",
                 qrModalSelectedRepInput,
-                qrModalSelectedStatusInput
+                qrModalSelectedStatusInput,
+                qrModalCustomCol,
+                qrModalCustomVal
               )
             }
             repAccounts={dbRepAccounts}
@@ -10377,7 +11087,8 @@ export default function App() {
             pauseScannerKeys={
               pendingBulkConfirm !== null ||
               pendingPriceInput !== null ||
-              createRepModalTarget !== null
+              createRepModalTarget !== null ||
+              bulkUpdateProgress.isOpen
             }
           />
         </Suspense>
@@ -10650,6 +11361,12 @@ export default function App() {
             items={pendingBulkConfirm?.items || []}
             pendingRep={pendingBulkConfirm?.repName}
             pendingStatus={pendingBulkConfirm?.statusName}
+            pendingCustomColLabel={
+              pendingBulkConfirm?.customCol
+                ? getColumnDisplayLabel(pendingBulkConfirm.customCol)
+                : undefined
+            }
+            pendingCustomValue={pendingBulkConfirm?.customVal}
             onConfirm={executePendingBulkConfirm}
             onCancel={() => setPendingBulkConfirm(null)}
           />
@@ -10867,6 +11584,30 @@ export default function App() {
             onRetryRemaining={() => {
               if (deleteProgress.remainingRows.length > 0) {
                 runVerifiedBulkDelete(deleteProgress.remainingRows);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Verified Database Bulk Update Progress Modal */}
+      {bulkUpdateProgress.isOpen && (
+        <Suspense fallback={null}>
+          <BulkUpdateProgressModal
+            state={bulkUpdateProgress}
+            onClose={() =>
+              setBulkUpdateProgress((prev) => ({
+                ...prev,
+                isOpen: false,
+              }))
+            }
+            onRetryRemaining={() => {
+              if (bulkUpdateProgress.remainingItems.length > 0) {
+                runVerifiedBulkUpdate(
+                  bulkUpdateProgress.remainingItems,
+                  bulkUpdateProgress.target,
+                  bulkUpdateProgress.batchSummaryLabel
+                );
               }
             }}
           />

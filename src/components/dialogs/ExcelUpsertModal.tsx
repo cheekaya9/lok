@@ -12,6 +12,7 @@ import {
 import { InvoiceRow } from "../../types";
 import {
   fetchExistingRecordsByDailies,
+  updateInvoiceFields,
   upsertInvoicesBatched,
   UPSERT_BATCH_SIZE,
 } from "../../utils/invoicesApi";
@@ -34,6 +35,7 @@ export interface ExcelUpsertPlan {
   targetDailies: string[];
   styleByConflictKey: Record<string, ImportedRowStyleData>;
   orderByDaily: Record<string, string[]>;
+  generatedTempKeys: Array<{ daily: string; tempCode: string }>;
 }
 
 interface ExcelUpsertModalProps {
@@ -145,16 +147,18 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
         const styleByConflictKey: Record<string, ImportedRowStyleData> = {};
         const orderByDaily: Record<string, string[]> = {};
         const seenOrderCodesByDaily: Record<string, Set<string>> = {};
+        const generatedTempKeys: Array<{ daily: string; tempCode: string }> = [];
 
         for (const { row: r, rowNumber, rawIndex } of rowsWithDaily) {
           const rowDaily = r.daily.trim();
           let rowCode = (r.code || "").trim();
 
-          // Generate YYMMDD-XXXXXX if code is missing OR duplicated inside the uploaded file
+          // Assign temporary unique code for insert; replaced with real DB id right after upload
           if (!rowCode || usedCodesInFile.has(rowCode)) {
             if (!rowCode) hadMissingCodes = true;
             rowCode = generateShipmentCode(allKnownCodes);
             generatedCodeCount++;
+            generatedTempKeys.push({ daily: rowDaily, tempCode: rowCode });
           }
           usedCodesInFile.add(rowCode);
           allKnownCodes.add(rowCode);
@@ -282,6 +286,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
           targetDailies,
           styleByConflictKey,
           orderByDaily,
+          generatedTempKeys,
         });
         setTotalCount(preparedDbRows.length);
         setPhase("confirm");
@@ -321,13 +326,87 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
       return;
     }
 
+    let finalStyles = plan.styleByConflictKey;
+    let finalOrder = plan.orderByDaily;
+
+    // Replace temporary generated codes with each row's real database primary key (id)
+    if (plan.generatedTempKeys.length > 0) {
+      try {
+        const freshMap = await fetchExistingRecordsByDailies(plan.targetDailies);
+        const existingCodesByDaily = new Map<string, Set<string>>();
+        freshMap.forEach((raw) => {
+          const d = String(raw["اليومية"] ?? "").trim();
+          const c = String(raw["كود الشحنة"] ?? "").trim();
+          if (!d || !c) return;
+          if (!existingCodesByDaily.has(d)) existingCodesByDaily.set(d, new Set());
+          existingCodesByDaily.get(d)!.add(c);
+        });
+
+        const replacements = new Map<string, string>(); // `${daily}|||${tempCode}` -> realId
+        const updates: Array<{ id: number; daily: string; tempCode: string; newCode: string }> = [];
+
+        for (const { daily, tempCode } of plan.generatedTempKeys) {
+          const raw = freshMap.get(`${daily}|||${tempCode}`);
+          if (!raw || raw.id === undefined || raw.id === null) continue;
+          const idNum = Number(raw.id);
+          if (!Number.isFinite(idNum)) continue;
+          const newCode = String(idNum);
+          const dailyCodes = existingCodesByDaily.get(daily);
+          if (newCode === tempCode || dailyCodes?.has(newCode)) continue;
+          dailyCodes?.add(newCode);
+          updates.push({ id: idNum, daily, tempCode, newCode });
+        }
+
+        const CONCURRENCY = 10;
+        for (let i = 0; i < updates.length; i += CONCURRENCY) {
+          const batch = updates.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            batch.map(async (u) => {
+              try {
+                await updateInvoiceFields(u.id, { code: u.newCode });
+                replacements.set(`${u.daily}|||${u.tempCode}`, u.newCode);
+              } catch {
+                // Keep temp code safely if single row update failed
+              }
+            })
+          );
+        }
+
+        if (replacements.size > 0) {
+          const remappedStyles: Record<string, ImportedRowStyleData> = {};
+          Object.entries(plan.styleByConflictKey).forEach(([k, v]) => {
+            const newCode = replacements.get(k);
+            if (newCode) {
+              const dailyPart = k.split("|||")[0];
+              remappedStyles[`${dailyPart}|||${newCode}`] = v;
+            } else {
+              remappedStyles[k] = v;
+            }
+          });
+          finalStyles = remappedStyles;
+
+          const remappedOrder: Record<string, string[]> = {};
+          Object.keys(plan.orderByDaily).forEach((daily) => {
+            const rawCodes = plan.orderByDaily[daily];
+            const codes: string[] = Array.isArray(rawCodes) ? rawCodes : [];
+            remappedOrder[daily] = codes.map(
+              (code) => replacements.get(`${daily}|||${code}`) || code
+            );
+          });
+          finalOrder = remappedOrder;
+        }
+      } catch {
+        // Upload itself already succeeded; keep temp codes if follow-up lookup failed
+      }
+    }
+
     setUploadedCount(result.uploadedCount);
     setPhase("done");
     onSuccess(
       plan.targetDailies,
       result.uploadedCount,
-      plan.styleByConflictKey,
-      plan.orderByDaily
+      finalStyles,
+      finalOrder
     );
   };
 

@@ -22,6 +22,8 @@ interface BulkConfirmModalProps {
   items: BulkChangePreviewItem[];
   pendingRep?: string;
   pendingStatus?: string;
+  pendingCustomColLabel?: string;
+  pendingCustomValue?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -32,6 +34,8 @@ export const BulkConfirmModal: React.FC<BulkConfirmModalProps> = ({
   items,
   pendingRep,
   pendingStatus,
+  pendingCustomColLabel,
+  pendingCustomValue,
   onConfirm,
   onCancel,
 }) => {
@@ -106,6 +110,11 @@ export const BulkConfirmModal: React.FC<BulkConfirmModalProps> = ({
               {pendingStatus && pendingStatus.trim() && (
                 <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 font-bold">
                   الحالة الجديدة: {pendingStatus.trim()}
+                </span>
+              )}
+              {pendingCustomColLabel && pendingCustomValue && pendingCustomValue.trim() && (
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-bold">
+                  {pendingCustomColLabel}: {pendingCustomValue.trim()}
                 </span>
               )}
             </div>

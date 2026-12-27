@@ -16,6 +16,7 @@ import {
 import { InvoiceRow } from "../../types";
 import { RepAccountDropdown } from "../ui/RepAccountDropdown";
 import { StatusDropdown } from "../ui/StatusDropdown";
+import { ColumnValueControl, type ColumnOption } from "../ui/ColumnValueControl";
 import { DailyFilterBar } from "../filters/DailyFilterBar";
 import type { UserAccountRow } from "../../utils/accountsApi";
 import type { DailyArchiveMode, DailySummaries } from "../../utils/invoicesApi";
@@ -57,6 +58,11 @@ interface QrModalProps {
   setSelectedRepInput: (val: string) => void;
   selectedStatusInput: string;
   setSelectedStatusInput: (val: string) => void;
+  columnOptions: ColumnOption[];
+  selectedCustomCol: string;
+  setSelectedCustomCol: (val: string) => void;
+  selectedCustomVal: string;
+  setSelectedCustomVal: (val: string) => void;
   onExecuteSelection: () => void;
   // Rep dropdown data (only used in floating selection action bar)
   repAccounts: UserAccountRow[];
@@ -131,6 +137,11 @@ export const QrModal: React.FC<QrModalProps> = ({
   setSelectedRepInput,
   selectedStatusInput,
   setSelectedStatusInput,
+  columnOptions,
+  selectedCustomCol,
+  setSelectedCustomCol,
+  selectedCustomVal,
+  setSelectedCustomVal,
   onExecuteSelection,
   repAccounts,
   isLoadingRepAccounts,
@@ -255,7 +266,9 @@ export const QrModal: React.FC<QrModalProps> = ({
   };
 
   const hasPendingChange =
-    selectedRepInput.trim() !== "" || selectedStatusInput !== "";
+    selectedRepInput.trim() !== "" ||
+    selectedStatusInput !== "" ||
+    (selectedCustomCol !== "" && selectedCustomVal.trim() !== "");
 
   return (
     <div
@@ -649,7 +662,7 @@ export const QrModal: React.FC<QrModalProps> = ({
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: 50, opacity: 0 }}
                     transition={{ duration: 0.12 }}
-                    className="pointer-events-auto w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col md:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
+                    className="pointer-events-auto w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col lg:flex-row items-center justify-between gap-2.5 text-slate-800 dark:text-slate-100 font-sans"
                     dir="rtl"
                   >
                     <div className="flex items-center gap-2 shrink-0">
@@ -661,7 +674,7 @@ export const QrModal: React.FC<QrModalProps> = ({
                           شحنات محددة للتحديث
                         </h4>
                         <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                          اختر مندوب أو حالة ثم اضغط تنفيذ
+                          اختر مندوب أو حالة أو عمود وقيمة ثم اضغط تنفيذ
                         </p>
                       </div>
                     </div>
@@ -698,6 +711,18 @@ export const QrModal: React.FC<QrModalProps> = ({
                           compact
                         />
                       </div>
+
+                      <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                      <ColumnValueControl
+                        columns={columnOptions}
+                        selectedColumn={selectedCustomCol}
+                        onColumnChange={setSelectedCustomCol}
+                        value={selectedCustomVal}
+                        onValueChange={setSelectedCustomVal}
+                        accent="indigo"
+                        compact
+                      />
 
                       <AnimatePresence>
                         {hasPendingChange && (

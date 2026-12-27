@@ -1,6 +1,6 @@
 import { InvoiceRow } from "../types";
 import { supabase } from "./supabaseClient";
-import { dbToRow, rowToDb } from "./invoiceMapper";
+import { NUMERIC_DB_COLUMNS, dbToRow, rowToDb } from "./invoiceMapper";
 
 export const ALL_DAILIES_VALUE = "__ALL__";
 export const PAGE_SIZE = 1000;
@@ -487,3 +487,141 @@ export async function upsertInvoicesBatched(
 
   return { uploadedCount, error: null };
 }
+
+export const BULK_UPDATE_BATCH_SIZE = 150;
+export const BULK_VERIFY_BATCH_SIZE = 200;
+
+/**
+ * Updates a batch of invoice IDs with the same DB payload using .select("id")
+ * so Supabase returns the exact IDs actually updated (detecting RLS silent blocks).
+ */
+export async function updateInvoicesBatchVerified(
+  ids: number[],
+  dbPatch: Record<string, any>
+): Promise<Set<number>> {
+  const updated = new Set<number>();
+  if (ids.length === 0 || Object.keys(dbPatch).length === 0) return updated;
+
+  const { data, error } = await supabase
+    .from("invoices")
+    .update(dbPatch)
+    .in("id", ids)
+    .select("id");
+
+  if (error) {
+    const err = new Error(error.message) as Error & { code?: string };
+    err.code = error.code;
+    throw err;
+  }
+
+  for (const row of data || []) {
+    const id = Number(row.id);
+    if (Number.isFinite(id)) {
+      updated.add(id);
+    }
+  }
+
+  return updated;
+}
+
+export interface BulkVerifyEntry {
+  id: number;
+  expectedDbPatch: Record<string, any>;
+}
+
+export interface BulkVerifyResult {
+  verifiedIds: Set<number>;
+  mismatchedIds: Set<number>;
+  missingIds: Set<number>;
+}
+
+function dbValuesMatch(actual: unknown, expected: unknown, colName: string): boolean {
+  if (colName === "ارشيف") {
+    return (actual === true) === (expected === true);
+  }
+  if (NUMERIC_DB_COLUMNS.has(colName)) {
+    const expEmpty = expected === null || expected === undefined || expected === "";
+    const actEmpty = actual === null || actual === undefined || actual === "";
+    if (expEmpty && actEmpty) return true;
+    if (expEmpty !== actEmpty) return false;
+    const actNum = Number(actual);
+    const expNum = Number(expected);
+    if (!Number.isFinite(actNum) || !Number.isFinite(expNum)) {
+      return String(actual ?? "").trim() === String(expected ?? "").trim();
+    }
+    return Math.abs(actNum - expNum) < 1e-6;
+  }
+  return String(actual ?? "").trim() === String(expected ?? "").trim();
+}
+
+/**
+ * Directly reads back the specified columns from Supabase in batches and verifies
+ * every row matches its expected DB values.
+ */
+export async function verifyInvoicesUpdatedInDb(
+  entries: BulkVerifyEntry[],
+  colNames: string[],
+  onProgress?: (checked: number, total: number) => void,
+  batchSize: number = BULK_VERIFY_BATCH_SIZE
+): Promise<BulkVerifyResult> {
+  const verifiedIds = new Set<number>();
+  const mismatchedIds = new Set<number>();
+  const missingIds = new Set<number>();
+  if (entries.length === 0) {
+    return { verifiedIds, mismatchedIds, missingIds };
+  }
+
+  const uniqueCols = Array.from(new Set(colNames.filter((c) => c && c !== "id")));
+  const selectExpr = [
+    "id",
+    ...uniqueCols.map((c) => `"${c.replace(/"/g, '""')}"`),
+  ].join(", ");
+
+  const total = entries.length;
+  for (let i = 0; i < total; i += batchSize) {
+    const chunk = entries.slice(i, i + batchSize);
+    const ids = chunk.map((e) => e.id);
+
+    const { data, error } = await supabase
+      .from("invoices")
+      .select(selectExpr)
+      .in("id", ids);
+
+    if (error) {
+      throw new Error("تعذر التحقق من التحديثات في قاعدة البيانات: " + error.message);
+    }
+
+    const rowById = new Map<number, Record<string, any>>();
+    for (const raw of (data || []) as Record<string, any>[]) {
+      const id = Number(raw.id);
+      if (Number.isFinite(id)) {
+        rowById.set(id, raw);
+      }
+    }
+
+    for (const entry of chunk) {
+      const actualRow = rowById.get(entry.id);
+      if (!actualRow) {
+        missingIds.add(entry.id);
+        continue;
+      }
+      let allMatch = true;
+      for (const [col, expectedVal] of Object.entries(entry.expectedDbPatch)) {
+        if (!dbValuesMatch(actualRow[col], expectedVal, col)) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) {
+        verifiedIds.add(entry.id);
+      } else {
+        mismatchedIds.add(entry.id);
+      }
+    }
+
+    onProgress?.(Math.min(total, i + chunk.length), total);
+  }
+
+  return { verifiedIds, mismatchedIds, missingIds };
+}
+

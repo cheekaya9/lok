@@ -123,7 +123,7 @@ export const GenCodeModal: React.FC<GenCodeModalProps> = ({
                 أنت على وشك توليد أكواد شحنات تلقائية فريدة ومميزة لـ <span className="font-mono text-blue-600 dark:text-blue-400 font-extrabold text-sm">{genCodeTargetCount}</span> شحنة لا تحتوي على كود في الجدول الحالي.
               </p>
               <p className="text-[11px] text-blue-800 dark:text-blue-455 bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/30 p-3 rounded-xl leading-relaxed">
-                ⚙️ <strong>كيف تعمل هذه الميزة؟</strong> يتم دمج الوقت الحالي وطابع عشوائي مشفر لإنتاج كود مميز فريد تماماً لكل شحنة (مثل INV-Y...X) لمنع التكرار وتسهيل البحث والطباعة.
+                ⚙️ <strong>كيف تعمل هذه الميزة؟</strong> يتم تعيين مفتاح <strong>id</strong> الخاص بكل شحنة في قاعدة البيانات ليكون هو كود الشحنة الفريد الخاص بها تلقائياً لمنع التكرار وتسهيل البحث والمسح والطباعة.
               </p>
             </div>
 
