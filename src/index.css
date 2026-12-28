@@ -261,6 +261,36 @@
   animation: none;
 }
 
+/* وميض قائمة اليومية عند عدم اختيار يومية (نفس وميض QQQ) */
+@keyframes daily-blink {
+  0%, 100% {
+    background-color: transparent;
+    color: inherit;
+    transform: scale(1);
+  }
+  50% {
+    background-color: #f59e0b;
+    color: #fff;
+    transform: scale(1.03);
+  }
+}
+
+.animate-daily-blink {
+  animation: daily-blink 0.7s ease-in-out infinite;
+}
+
+.animate-daily-blink span,
+.animate-daily-blink svg {
+  color: inherit !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-daily-blink {
+    animation: none;
+    background-color: rgb(245 158 11 / 0.25);
+  }
+}
+
 /* Hide scrollbar for Chrome, Safari and Opera */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
