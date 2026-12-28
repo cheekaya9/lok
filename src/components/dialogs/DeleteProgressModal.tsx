@@ -9,6 +9,13 @@ import {
   X,
 } from "lucide-react";
 import { InvoiceRow } from "../../types";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 
 export type DeleteProgressPhase =
   | "fetching"
@@ -47,12 +54,12 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
     state.phase === "deleting" ||
     state.phase === "verifying";
 
-  // Reset confirmation prompt when modal opens/closes or phase changes to running
+  // Reset confirmation prompt when modal opens/closes or succeeds
   useEffect(() => {
-    if (!state.isOpen) {
+    if (!state.isOpen || state.phase === "success") {
       setShowCloseConfirm(false);
     }
-  }, [state.isOpen]);
+  }, [state.isOpen, state.phase]);
 
   // Warn before closing/reloading browser tab while deletion is in progress
   useEffect(() => {
@@ -65,19 +72,24 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [state.isOpen, isRunning]);
 
-  // Escape opens the close confirmation message rather than closing directly
+  // Escape closes immediately after confirmed deletion; otherwise shows confirmation/protection banner
   useEffect(() => {
     if (!state.isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setShowCloseConfirm(true);
+        if (state.phase === "success") {
+          setShowCloseConfirm(false);
+          onClose();
+        } else {
+          setShowCloseConfirm(true);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [state.isOpen]);
+  }, [state.isOpen, state.phase, onClose]);
 
   if (!state.isOpen) return null;
 
@@ -97,6 +109,11 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
   })();
 
   const handleRequestClose = () => {
+    if (state.phase === "success") {
+      setShowCloseConfirm(false);
+      onClose();
+      return;
+    }
     setShowCloseConfirm(true);
   };
 
@@ -104,68 +121,54 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-950/72"
+      className={`${UI_MODAL_BACKDROP} z-[140]`}
       dir="rtl"
     >
       <div
-        className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-right"
+        className={`${UI_MODAL_SHELL} max-w-lg text-right`}
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
       >
         {/* Header */}
-        <div
-          className={`px-5 py-3.5 border-b flex items-center justify-between gap-3 ${
+        <ModalHeader
+          icon={
+            state.phase === "success" ? (
+              <ShieldCheck className="w-5 h-5" />
+            ) : state.phase === "error" ? (
+              <AlertTriangle className="w-5 h-5" />
+            ) : (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            )
+          }
+          iconBoxClassName={
+            state.phase === "success"
+              ? "bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-300"
+              : state.phase === "error"
+              ? "bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300"
+              : "bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-300"
+          }
+          title={
+            state.phase === "success"
+              ? "تم الحذف والتحقق بأمان"
+              : state.phase === "error"
+              ? "تعذر إتمام أو تأكيد الحذف"
+              : "جاري الحذف والتحقق من قاعدة البيانات"
+          }
+          subtitle={state.statusText}
+          onClose={handleRequestClose}
+          closeLabel="إغلاق النافذة"
+          className={
             state.phase === "success"
               ? "bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70"
               : state.phase === "error"
               ? "bg-rose-50/80 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70"
-              : "bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                state.phase === "success"
-                  ? "bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-300"
-                  : state.phase === "error"
-                  ? "bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300"
-                  : "bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-300"
-              }`}
-            >
-              {state.phase === "success" ? (
-                <ShieldCheck className="w-5 h-5" />
-              ) : state.phase === "error" ? (
-                <AlertTriangle className="w-5 h-5" />
-              ) : (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                {state.phase === "success"
-                  ? "تم الحذف والتحقق بأمان"
-                  : state.phase === "error"
-                  ? "تعذر إتمام أو تأكيد الحذف"
-                  : "جاري الحذف والتحقق من قاعدة البيانات"}
-              </h3>
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                {state.statusText}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleRequestClose}
-            aria-label="إغلاق النافذة"
-            title="إغلاق النافذة"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+              : ""
+          }
+        />
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-4 space-y-4">
           {/* Progress Bar */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs font-extrabold">
@@ -290,13 +293,6 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCloseConfirm(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  {isRunning ? "متابعة الانتظار" : "إلغاء"}
-                </button>
                 {confirmCloseAllowed && (
                   <button
                     type="button"
@@ -304,40 +300,45 @@ export const DeleteProgressModal: React.FC<DeleteProgressModalProps> = ({
                       setShowCloseConfirm(false);
                       onClose();
                     }}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
+                    className={`${UI_BTN} bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90`}
                   >
                     تأكيد الإغلاق
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowCloseConfirm(false)}
+                  className={UI_BTN_CANCEL}
+                >
+                  {isRunning ? "متابعة الانتظار" : "إلغاء"}
+                </button>
               </div>
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-2">
-          <div>
-            {state.phase === "error" && state.remainingRows.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCloseConfirm(false);
-                  onRetryRemaining();
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-sm transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>
-                  إعادة محاولة المتبقي ({state.remainingRows.length.toLocaleString("en-US")})
-                </span>
-              </button>
-            )}
-          </div>
+        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-end gap-2 shrink-0">
+          {state.phase === "error" && state.remainingRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowCloseConfirm(false);
+                onRetryRemaining();
+              }}
+              className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white shadow-sm`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>
+                إعادة محاولة المتبقي ({state.remainingRows.length.toLocaleString("en-US")})
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleRequestClose}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black transition-colors cursor-pointer ${
+            className={`${UI_BTN} ${
               state.phase === "success"
                 ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
                 : isRunning

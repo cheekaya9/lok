@@ -7,8 +7,16 @@ import {
   Loader2,
   Phone,
   UserPlus,
-  X,
 } from "lucide-react";
+import { ModalHeader } from "./ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_INPUT,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "./surfaceStyles";
 import {
   createUserAccount,
   MIN_PASSWORD_LENGTH,
@@ -102,41 +110,25 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[110] bg-slate-950/65 flex items-center justify-center p-4 font-sans"
+      className={`${UI_MODAL_BACKDROP} z-[110]`}
       dir="rtl"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden">
+      <form onSubmit={handleSubmit} className={`${UI_MODAL_SHELL} max-w-md`} role="dialog" aria-modal="true">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-blue-600/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-              <UserPlus className="w-5 h-5" />
-            </div>
-            <div className="leading-tight min-w-0">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                إضافة حساب مندوب جديد
-              </h3>
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                سيتم تسجيل الحساب في قاعدة البيانات بصلاحية «مندوب» وتحديده مباشرة
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSaving}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
-            title="إغلاق"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <ModalHeader
+          icon={<UserPlus className="w-4 h-4" />}
+          iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+          title="إضافة حساب مندوب جديد"
+          subtitle="سيتم تسجيل الحساب بصلاحية «مندوب» وتحديده مباشرة"
+          onClose={onClose}
+          closeDisabled={isSaving}
+        />
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {/* Form Body */}
+        <div className="p-4 space-y-3.5">
           {error && (
             <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -155,7 +147,7 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
               placeholder="مثال: أحمد محمد"
               autoFocus={!initialName.trim()}
               disabled={isSaving}
-              className="w-full px-3 py-2 rounded-xl text-sm font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
+              className={`${UI_INPUT} w-full font-semibold disabled:opacity-60`}
             />
           </div>
 
@@ -173,7 +165,7 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
                 autoFocus={Boolean(initialName.trim())}
                 disabled={isSaving}
                 dir="ltr"
-                className="w-full pr-9 pl-3 py-2 rounded-xl text-sm font-semibold text-right bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60 tabular-nums"
+                className={`${UI_INPUT} w-full pr-9 pl-3 font-mono font-semibold text-right disabled:opacity-60 tabular-nums`}
               />
             </div>
           </div>
@@ -191,7 +183,7 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
                 placeholder="أدخل كلمة مرور قوية"
                 disabled={isSaving}
                 dir="ltr"
-                className="w-full pl-10 pr-3 py-2 rounded-xl text-sm font-semibold text-right bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
+                className={`${UI_INPUT} w-full pl-10 pr-3 font-semibold text-right disabled:opacity-60`}
               />
               <button
                 type="button"
@@ -223,36 +215,37 @@ export const CreateRepAccountModal: React.FC<CreateRepAccountModalProps> = ({
             />
           </label>
 
-          {/* Actions */}
-          <div className="pt-1 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSaving}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer disabled:opacity-50"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="px-5 py-2 rounded-xl text-xs font-black bg-blue-600 hover:bg-blue-700 text-white shadow-sm shadow-blue-600/20 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>جاري الإنشاء...</span>
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>إنشاء الحساب وتحديده</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
+        </div>
+
+        {/* Actions */}
+        <div className={UI_MODAL_FOOTER} dir="rtl">
+          <button
+            type="submit"
+            disabled={isSaving}
+            className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 text-white shadow-sm`}
+          >
+            {isSaving ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>جاري الإنشاء...</span>
+              </>
+            ) : (
+              <>
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>إنشاء الحساب وتحديده</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className={UI_BTN_CANCEL}
+          >
+            إلغاء
+          </button>
+        </div>
+      </form>
     </div>,
     document.body
   );

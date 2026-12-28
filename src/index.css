@@ -3,12 +3,13 @@
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Noto Kufi Arabic", "Tajawal", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-sans: "Tajawal", "Noto Kufi Arabic", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Alexandria", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Alexandria", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-table: "Tajawal", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-weight-normal: 500;
+  --font-weight-normal: 400;
   --font-weight-medium: 500;
-  --font-weight-semibold: 700;
+  --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --font-weight-extrabold: 800;
   --font-weight-black: 800;
@@ -28,7 +29,7 @@
     letter-spacing: 0;
   }
 
-  /* Distinctive geometric display face for headings, buttons, and table headers */
+  /* Unified Alexandria typography across headings, controls, menus, and dialogs */
   h1,
   h2,
   h3,
@@ -41,22 +42,32 @@
   }
 
   button,
-  thead th {
-    font-family: var(--font-display);
-    letter-spacing: 0;
-  }
-
   input,
   select,
-  textarea {
+  textarea,
+  optgroup,
+  option,
+  label,
+  [role="dialog"],
+  [role="menu"],
+  [role="listbox"] {
     font-family: var(--font-sans);
     letter-spacing: 0;
   }
 
-  /* Keep dense shipment rows ultra-clean, crisp, and effortless to scan */
-  tbody,
-  tbody td {
-    font-family: var(--font-sans);
+  /* Restore Tajawal font inside tables only (preserving JetBrains Mono for .font-mono) */
+  table,
+  table th,
+  table td,
+  table button,
+  table input,
+  table select,
+  table textarea,
+  table optgroup,
+  table option,
+  table label {
+    font-family: var(--font-table);
+    letter-spacing: 0;
   }
 
   .font-mono {
@@ -72,6 +83,32 @@
   /* Optical clarity in dark mode without breaking Arabic cursive ligatures */
   .dark body {
     -webkit-font-smoothing: subpixel-antialiased;
+  }
+}
+
+@layer components {
+  .ui-card {
+    @apply rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-4;
+  }
+
+  .ui-modal-backdrop {
+    @apply fixed inset-0 bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-4;
+  }
+
+  .ui-modal {
+    @apply rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col;
+  }
+
+  .ui-icon-box {
+    @apply w-9 h-9 rounded-xl flex items-center justify-center shrink-0;
+  }
+
+  .ui-control {
+    @apply h-9 rounded-xl;
+  }
+
+  .ui-badge {
+    @apply rounded-lg;
   }
 }
 

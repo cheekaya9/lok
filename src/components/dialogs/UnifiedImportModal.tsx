@@ -12,8 +12,15 @@ import {
   Search,
   Sparkles,
   Table2,
-  X,
 } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_INPUT,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import {
   HeaderPreviewRow,
   SheetMetadata,
@@ -202,7 +209,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/72 z-[110] flex items-center justify-center p-3 sm:p-4"
+      className={`${UI_MODAL_BACKDROP} z-[110] p-3 sm:p-4`}
       onClick={onCancel}
     >
       <motion.div
@@ -210,48 +217,22 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         animate={{ scale: 1, opacity: 1 }}
         transition={{ duration: 0.14 }}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
+        className={`${UI_MODAL_SHELL} max-w-4xl max-h-[92vh]`}
+        role="dialog"
+        aria-modal="true"
         dir="rtl"
       >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-blue-100 dark:bg-blue-950 flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-extrabold text-slate-900 dark:text-white text-base leading-tight">
-                إعداد استيراد ملف الإكسل
-              </h3>
-              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                <span className="truncate font-semibold" title={fileName}>
-                  {fileName || "ملف إكسل"}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums shrink-0">
-                  {sheets.length} {sheets.length === 1 ? "ورقة" : "أوراق"}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums shrink-0 text-blue-600 dark:text-blue-400 font-bold">
-                  {parsePreview.invoices.length.toLocaleString("en-US")} شحنة
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onCancel}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-            aria-label="اغلاق"
-            title="اغلاق"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <ModalHeader
+          icon={<FileSpreadsheet className="w-4 h-4" />}
+          iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+          title="إعداد استيراد ملف الإكسل"
+          subtitle={`${fileName || "ملف إكسل"} · ${sheets.length} ${sheets.length === 1 ? "ورقة" : "أوراق"} · ${parsePreview.invoices.length.toLocaleString("en-US")} شحنة`}
+          onClose={onCancel}
+        />
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+        <div className="p-4 overflow-y-auto flex-1 space-y-4">
           {errorMsg && (
             <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -281,7 +262,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                     value={sheetSearch}
                     onChange={(e) => setSheetSearch(e.target.value)}
                     placeholder="ابحث عن اسم ورقة العمل..."
-                    className="w-full pr-8 pl-3 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-slate-900 dark:text-white font-medium"
+                    className={`${UI_INPUT} w-full pr-8 pl-3 font-medium`}
                   />
                   <Search className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 </div>
@@ -372,7 +353,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                     id="unified-header-row-select"
                     value={selectedHeaderRow}
                     onChange={(e) => setSelectedHeaderRow(Number(e.target.value))}
-                    className="w-full appearance-none pl-9 pr-3 py-2.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 cursor-pointer tabular-nums"
+                    className={`${UI_INPUT} w-full appearance-none pl-9 pr-3 font-bold cursor-pointer tabular-nums`}
                   >
                     {headerRows.map((row) => {
                       const preview = row.cells.slice(0, 4).join(" | ");
@@ -506,7 +487,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                     if (errorMsg) setErrorMsg(null);
                   }}
                   placeholder="مثال: الثلاثاء 22-12-2026"
-                  className="w-full px-3.5 py-2.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-slate-900 dark:text-white font-bold placeholder:text-slate-400 outline-none"
+                  className={`${UI_INPUT} w-full font-bold placeholder:text-slate-400`}
                 />
                 <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   سيتم تطبيق اسم اليومية على جميع شحنات الملف في عمود <strong>"اليومية"</strong>.
@@ -517,7 +498,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-950/50 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 py-3 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
             {selectedSheet && (
               <span>
@@ -536,19 +517,28 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={!canConfirm}
-            onClick={handleSubmit}
-            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-black shadow-lg shadow-blue-500/15 cursor-pointer transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 tabular-nums"
-          >
-            <Check className="w-4 h-4" />
-            <span>
-              {parsePreview.missingCount > 0
-                ? `توليد الأكواد واستيراد (${parsePreview.invoices.length.toLocaleString("en-US")})`
-                : `استيراد الملف (${parsePreview.invoices.length.toLocaleString("en-US")})`}
-            </span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!canConfirm}
+              onClick={handleSubmit}
+              className={`${UI_BTN} bg-blue-600 hover:bg-blue-500 text-white shadow-sm whitespace-nowrap tabular-nums`}
+            >
+              <Check className="w-4 h-4" />
+              <span>
+                {parsePreview.missingCount > 0
+                  ? `توليد الأكواد واستيراد (${parsePreview.invoices.length.toLocaleString("en-US")})`
+                  : `استيراد الملف (${parsePreview.invoices.length.toLocaleString("en-US")})`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className={UI_BTN_CANCEL}
+            >
+              إلغاء
+            </button>
+          </div>
         </div>
       </motion.div>
     </div>

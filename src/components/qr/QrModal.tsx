@@ -14,6 +14,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { InvoiceRow } from "../../types";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_INPUT,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import { RepAccountDropdown } from "../ui/RepAccountDropdown";
 import { StatusDropdown } from "../ui/StatusDropdown";
 import { ColumnValueControl, type ColumnOption } from "../ui/ColumnValueControl";
@@ -272,69 +279,49 @@ export const QrModal: React.FC<QrModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/68 z-50 flex items-center justify-center p-3 sm:p-4"
+      className={`${UI_MODAL_BACKDROP} z-50 p-3 sm:p-4`}
       dir="rtl"
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-6xl h-[90vh] max-h-[90vh] overflow-hidden shadow-2xl flex flex-col">
+      <div className={`${UI_MODAL_SHELL} max-w-6xl h-[90vh] max-h-[90vh]`} role="dialog" aria-modal="true">
         {/* Header */}
-        <div
-          data-modal-drag-header="true"
-          className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/50 shrink-0"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center shrink-0">
-              <ScanBarcode className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
-                مسح الباركود و QR
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                اختر اليومية ثم امسح الشحنات مباشرة وحدد ما تريد تحديثه جماعياً
-              </p>
-            </div>
-          </div>
+        <ModalHeader
+          icon={<ScanBarcode className="w-4 h-4" />}
+          iconBoxClassName="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
+          title="مسح الباركود و QR"
+          subtitle="اختر اليومية ثم امسح الشحنات مباشرة وحدد ما تريد تحديثه جماعياً"
+          onClose={handleClose}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={focusScannerInput}
+                className={`hidden sm:inline-flex h-9 items-center gap-1.5 px-3 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                  isInputFocused
+                    ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300"
+                }`}
+                title="اضغط لتفعيل استقبال المسح من الاسكانر"
+              >
+                <Usb className="w-3.5 h-3.5" />
+                <span>{isInputFocused ? "جاهز للمسح" : "اضغط للتفعيل"}</span>
+              </button>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={focusScannerInput}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
-                isInputFocused
-                  ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
-                  : "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300"
-              }`}
-              title="اضغط لتفعيل استقبال المسح من الاسكانر"
-            >
-              <Usb className="w-3.5 h-3.5" />
-              <span>{isInputFocused ? "جاهز للمسح" : "اضغط للتفعيل"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleSound}
-              title={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
-              aria-label={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              {soundEnabled ? (
-                <Volume2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <VolumeX className="w-4 h-4 text-slate-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label="إغلاق"
-              title="إغلاق"
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+              <button
+                type="button"
+                onClick={toggleSound}
+                title={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
+                aria-label={soundEnabled ? "كتم صوت المسح" : "تشغيل صوت المسح"}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-emerald-500" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                )}
+              </button>
+            </>
+          }
+        />
 
         {/* Body */}
         <div className="p-4 sm:p-5 flex-1 overflow-y-auto flex flex-col gap-3.5 min-h-0">
@@ -411,7 +398,7 @@ export const QrModal: React.FC<QrModalProps> = ({
                       ? "اختر يومية أولاً من الأعلى..."
                       : "جاهز لاستقبال القراءة من جهاز الباركود أو الكتابة اليدوية..."
                   }
-                  className={`w-full pr-9 pl-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border-2 rounded-xl focus:outline-none dark:text-white transition disabled:opacity-60 ${
+                  className={`${UI_INPUT} w-full pr-9 pl-3 font-mono border-2 disabled:opacity-60 ${
                     isInputFocused
                       ? "border-emerald-500 ring-2 ring-emerald-500/15"
                       : "border-slate-200 dark:border-slate-800"
@@ -422,7 +409,7 @@ export const QrModal: React.FC<QrModalProps> = ({
               <button
                 type="submit"
                 disabled={selectedDailies.length === 0 || isLoadingDailies}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                className={`${UI_BTN} bg-emerald-600 hover:bg-emerald-700 text-white shrink-0`}
               >
                 <Check className="w-4 h-4" />
                 <span>إضافة</span>
@@ -580,7 +567,7 @@ export const QrModal: React.FC<QrModalProps> = ({
                           {selectedDailies.length > 1 && (
                             <td className="p-2 whitespace-nowrap">
                               <span
-                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                                className={`px-1.5 py-0.5 rounded-lg text-[11px] font-bold ${
                                   dailyMode === "archived"
                                     ? "bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300"
                                     : "bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300"
@@ -616,15 +603,15 @@ export const QrModal: React.FC<QrModalProps> = ({
                           </td>
                           <td className="p-2 whitespace-nowrap">
                             {inv.rep ? (
-                              <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                              <span className="px-1.5 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
                                 {inv.rep}
                               </span>
                             ) : (
-                              <span className="text-slate-400 text-[10px]">-</span>
+                              <span className="text-slate-400 text-[11px]">-</span>
                             )}
                           </td>
                           <td className="p-2 whitespace-nowrap">
-                            <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${badgeClass}`}>
+                            <span className={`px-1.5 py-0.5 rounded-lg text-[11px] font-black ${badgeClass}`}>
                               {unified || inv.status || "غير محدد"}
                             </span>
                           </td>

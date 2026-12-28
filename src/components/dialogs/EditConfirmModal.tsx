@@ -1,6 +1,13 @@
 import React, { useEffect } from "react";
 import { motion } from "motion/react";
-import { ArrowLeft, Check, PaintBucket, PenLine, Type, X } from "lucide-react";
+import { ArrowLeft, Check, PaintBucket, PenLine, Type } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 
 export interface EditConfirmChangeItem {
   rowId: number;
@@ -65,13 +72,13 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
     if (kind === "bgColor") {
       if (!val) {
         return (
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-500 dark:text-slate-400">
             بدون لون
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">
           <span
             className="w-3.5 h-3.5 rounded-sm border border-slate-400/70 shrink-0"
             style={{ backgroundColor: val }}
@@ -84,13 +91,13 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
     if (kind === "textColor") {
       if (!val) {
         return (
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-500 dark:text-slate-400">
             تلقائي
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">
           <span
             className="w-4 h-4 rounded-sm border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-xs font-black bg-slate-50 dark:bg-slate-950"
             style={{ color: val }}
@@ -104,7 +111,7 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
 
     return (
       <span
-        className={`inline-block px-2 py-0.5 rounded-md text-[11.5px] font-semibold max-w-[160px] truncate ${
+        className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-semibold max-w-[160px] truncate ${
           side === "before"
             ? "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 line-through decoration-slate-400/60"
             : "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70"
@@ -118,7 +125,7 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[128] bg-slate-950/65 flex items-center justify-center p-4"
+      className={`${UI_MODAL_BACKDROP} z-[128]`}
       onClick={onCancel}
       dir="rtl"
     >
@@ -127,38 +134,24 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.12 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+        className={`${UI_MODAL_SHELL} max-w-2xl max-h-[82vh]`}
+        role="dialog"
+        aria-modal="true"
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-              <HeaderIcon className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                {pending.title}
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold truncate">
-                {pending.subtitle ||
-                  `عدد التعديلات المقترحة: ${pending.items.length} · اضغط Enter للتأكيد السريع`}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="اغلاق"
-            title="اغلاق"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <ModalHeader
+          icon={<HeaderIcon className="w-4 h-4" />}
+          iconBoxClassName="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
+          title={pending.title}
+          subtitle={
+            pending.subtitle ||
+            `عدد التعديلات المقترحة: ${pending.items.length} · اضغط Enter للتأكيد السريع`
+          }
+          onClose={onCancel}
+        />
 
         {/* Before / After List */}
-        <div className="p-3 overflow-y-auto flex-1">
+        <div className="p-4 overflow-y-auto flex-1">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
             <table className="w-full text-right border-collapse text-xs">
               <thead className="bg-emerald-600 dark:bg-emerald-700 text-white font-bold sticky top-0">
@@ -209,18 +202,27 @@ export const EditConfirmModal: React.FC<EditConfirmModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
+        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between gap-3 shrink-0">
           <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
             إجمالي التعديلات: {pending.items.length}
           </span>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm shadow-emerald-600/20 flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>تأكيد التعديل</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onConfirm}
+              className={`${UI_BTN} bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm`}
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>تأكيد التعديل</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className={UI_BTN_CANCEL}
+            >
+              إلغاء
+            </button>
+          </div>
         </div>
       </motion.div>
     </div>

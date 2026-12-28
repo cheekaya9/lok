@@ -16,6 +16,14 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import { InvoiceRow } from "../../types";
 import {
   PASTED_FIELD_OPTIONS,
@@ -412,28 +420,26 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/65 z-[125] flex items-center justify-center p-2 sm:p-4"
+      className={`${UI_MODAL_BACKDROP} z-[125] p-2 sm:p-4`}
       dir="rtl"
     >
       <div
         ref={modalRef}
         style={dialogInlineStyle}
-        className={`relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col ${
+        className={`relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col ${
           isMaximized || modalSize ? "" : "w-full max-w-6xl max-h-[92vh]"
         } ${isResizing ? "select-none" : ""}`}
+        role="dialog"
+        aria-modal="true"
       >
         {/* Header */}
-        <div className="px-5 py-3 bg-slate-50 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-              <Plus className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>إضافة شحنات</span>
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              الصق البيانات مباشرة من إكسل أو أضف ملف إكسل — يمكنك سحب حواف أو زوايا النافذة لتوسيعها
-            </p>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
+        <ModalHeader
+          icon={<Plus className="w-4 h-4" />}
+          iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+          title="إضافة شحنات"
+          subtitle="الصق البيانات مباشرة من إكسل أو أضف ملف إكسل — يمكنك سحب الحواف لتوسيع النافذة"
+          onClose={onClose}
+          actions={
             <button
               type="button"
               onClick={() => {
@@ -446,7 +452,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
               }}
               aria-label={isMaximized ? "استعادة الحجم" : "توسيع النافذة"}
               title={isMaximized ? "استعادة الحجم الطبيعي" : "تكبير النافذة بالكامل"}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               {isMaximized ? (
                 <Minimize2 className="w-4 h-4" />
@@ -454,20 +460,11 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
                 <Maximize2 className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق"
-              title="إغلاق"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+          }
+        />
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1 flex flex-col min-h-0">
+        <div className="p-4 overflow-y-auto space-y-3.5 flex-1 flex flex-col min-h-0">
           {/* Excel File Upload Shortcut */}
           <div className="p-3 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/25 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
             <div className="space-y-0.5 min-w-0">
@@ -935,7 +932,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
         </div>
 
         {/* Footer Primary Confirm */}
-        <div className="px-5 py-3 bg-slate-50 dark:bg-slate-950/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
             {effectiveDailyName ? (
               <span>
@@ -950,14 +947,14 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline text-[10.5px] font-bold text-slate-400 dark:text-slate-500 select-none">
+            <span className="hidden sm:inline text-[11px] font-bold text-slate-400 dark:text-slate-500 select-none">
               اسحب الحواف أو الزاوية لتغيير الحجم
             </span>
             <button
               type="button"
               disabled={!canConfirm}
               onClick={handleConfirm}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shrink-0"
+              className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white shadow-sm shrink-0`}
             >
               <Plus className="w-4 h-4" />
               <span>
@@ -967,6 +964,13 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
                     : `تأكيد وإضافة (${selectedRows.length} شحنة)`
                   : "تأكيد وإضافة"}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className={UI_BTN_CANCEL}
+            >
+              إلغاء
             </button>
           </div>
         </div>
@@ -1026,31 +1030,24 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
       {/* Per-Row Delete Confirmation Modal */}
       {pendingDeleteRow && (
         <div
-          className="fixed inset-0 bg-black/68 z-[135] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[135]`}
           dir="rtl"
           onClick={() => setPendingDeleteRow(null)}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="px-4 py-3 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200/70 dark:border-rose-800/60 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  تأكيد حذف الصف من المعاينة
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingDeleteRow(null)}
-                aria-label="إغلاق"
-                title="إغلاق"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-rose-100/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<Trash2 className="w-4 h-4" />}
+              iconBoxClassName="bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400"
+              title="تأكيد حذف الصف من المعاينة"
+              subtitle="سيُزال الصف من قائمة الإضافة الحالية"
+              onClose={() => setPendingDeleteRow(null)}
+              className="bg-rose-50/70 dark:bg-rose-950/30 border-rose-200/70 dark:border-rose-800/60"
+            />
 
             <div className="p-4 space-y-3 text-xs">
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1062,7 +1059,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
                   <span className="font-extrabold text-slate-900 dark:text-white">
                     {pendingDeleteRow.customerName || "شحنة بدون اسم"}
                   </span>
-                  <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {pendingDeleteRow.code || "بدون كود"}
                   </span>
                 </div>
@@ -1078,17 +1075,24 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
                   )}
                 </div>
               </div>
+            </div>
 
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  onClick={confirmDeletePendingRow}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>تأكيد الحذف</span>
-                </button>
-              </div>
+            <div className={UI_MODAL_FOOTER} dir="rtl">
+              <button
+                type="button"
+                onClick={confirmDeletePendingRow}
+                className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white shadow-sm`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>تأكيد الحذف</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingDeleteRow(null)}
+                className={UI_BTN_CANCEL}
+              >
+                إلغاء
+              </button>
             </div>
           </div>
         </div>

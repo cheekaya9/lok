@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import {
-  X,
   UploadCloud,
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +8,14 @@ import {
   FileSpreadsheet,
   RefreshCw,
 } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import { InvoiceRow } from "../../types";
 import {
   fetchExistingRecordsByDailies,
@@ -428,41 +435,21 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/72 z-[140] flex items-center justify-center p-4"
+      className={`${UI_MODAL_BACKDROP} z-[140]`}
       dir="rtl"
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+      <div className={`${UI_MODAL_SHELL} max-w-lg`} role="dialog" aria-modal="true">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-950/60 flex items-center justify-center shrink-0">
-              <UploadCloud className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                تأكيد الرفع إلى قاعدة البيانات
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {sourceLabel}
-              </p>
-            </div>
-          </div>
-
-          {phase !== "uploading" && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق"
-              title="إغلاق"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <ModalHeader
+          icon={<UploadCloud className="w-4 h-4" />}
+          iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+          title="تأكيد الرفع إلى قاعدة البيانات"
+          subtitle={sourceLabel}
+          onClose={phase !== "uploading" ? onClose : undefined}
+        />
 
         {/* Body */}
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-4 space-y-4 text-xs">
           {phase === "preparing" && (
             <div className="py-10 flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
               <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
@@ -535,19 +522,6 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 سيتم الرفع على دفعات من {UPSERT_BATCH_SIZE} صف باستخدام مفتاح (اليومية، كود الشحنة) مع الحفاظ على القيم المحفوظة مسبقاً عند وجود خلايا فارغة في الملف. الصفوف الجديدة ذات الحالة الفارغة أو «قيد» ستُضبط إلى «قيد التوصيل».
               </p>
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  onClick={handleConfirmUpload}
-                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <UploadCloud className="w-4 h-4" />
-                  <span>
-                    تأكيد ورفع {plan.dbRows.length.toLocaleString("en-US")} شحنة
-                  </span>
-                </button>
-              </div>
             </>
           )}
 
@@ -598,7 +572,7 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
                         className="px-3 py-2 flex items-center justify-between gap-3 text-[11.5px]"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200 font-mono font-extrabold tabular-nums shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-200 font-mono font-extrabold tabular-nums shrink-0">
                             صف {issue.rowNumber}
                           </span>
                           <span className="font-bold text-slate-700 dark:text-slate-200 shrink-0">
@@ -616,22 +590,12 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
                   </div>
                 </div>
               )}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-extrabold cursor-pointer hover:opacity-90"
-                >
-                  حسناً
-                </button>
-              </div>
             </div>
           )}
 
           {phase === "done" && (
             <div className="py-5 flex flex-col items-center justify-center gap-3 text-center">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-xl bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <CheckCircle2 className="w-7 h-7" />
               </div>
               <div className="space-y-1">
@@ -642,16 +606,47 @@ export const ExcelUpsertModal: React.FC<ExcelUpsertModalProps> = ({
                   تم رفع {uploadedCount.toLocaleString("en-US")} شحنة إلى قاعدة البيانات وإعادة تحميل اليومية.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="mt-2 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
-              >
-                إغلاق
-              </button>
             </div>
           )}
         </div>
+
+        {phase === "confirm" && plan && (
+          <div className={UI_MODAL_FOOTER} dir="rtl">
+            <button
+              type="button"
+              onClick={handleConfirmUpload}
+              className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 text-white shadow-sm`}
+            >
+              <UploadCloud className="w-4 h-4" />
+              <span>تأكيد ورفع {plan.dbRows.length.toLocaleString("en-US")} شحنة</span>
+            </button>
+            <button type="button" onClick={onClose} className={UI_BTN_CANCEL}>
+              إلغاء
+            </button>
+          </div>
+        )}
+        {phase === "error" && (
+          <div className={UI_MODAL_FOOTER} dir="rtl">
+            <button
+              type="button"
+              onClick={onClose}
+              className={`${UI_BTN} bg-slate-800 dark:bg-slate-700 text-white`}
+            >
+              حسناً
+            </button>
+          </div>
+        )}
+        {phase === "done" && (
+          <div className={UI_MODAL_FOOTER} dir="rtl">
+            <button
+              type="button"
+              onClick={onClose}
+              className={`${UI_BTN} bg-emerald-600 hover:bg-emerald-700 text-white`}
+            >
+              إغلاق
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

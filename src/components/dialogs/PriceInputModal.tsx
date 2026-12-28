@@ -7,13 +7,20 @@ import {
   Check,
   Layers,
   List,
-  X,
 } from "lucide-react";
 import {
   formatEnglishNumber,
   parseStrictNonNegativePrice,
   toEnglishDigits,
 } from "../../utils/helpers";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 
 export interface PriceInputModalItem {
   id: number;
@@ -176,7 +183,7 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
     <AnimatePresence>
       {pending && (
         <div
-          className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/65"
+          className={`${UI_MODAL_BACKDROP} z-[130]`}
           dir="rtl"
           onClick={handleTriggerBlockedClose}
         >
@@ -192,37 +199,21 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: shake ? 0.24 : 0.12 }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full ${
+            className={`${UI_MODAL_SHELL} ${
               isMulti ? "max-w-3xl" : "max-w-md"
-            } max-h-[85vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-right`}
+            } max-h-[85vh] text-right`}
             role="dialog"
             aria-modal="true"
           >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                  <Banknote className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                    إدخال المبلغ المدفوع ({pending.targetStatus})
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                    إلزامي لحفظ الحالة — الإلغاء يتراجع عن تغيير الحالة بالكامل
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onCancel}
-                aria-label="إلغاء والتراجع"
-                title="إلغاء والتراجع عن تغيير الحالة"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<Banknote className="w-4 h-4" />}
+              iconBoxClassName="bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400"
+              title={`إدخال المبلغ المدفوع (${pending.targetStatus})`}
+              subtitle="إلزامي لحفظ الحالة — الإلغاء يتراجع عن تغيير الحالة بالكامل"
+              onClose={onCancel}
+              closeLabel="إلغاء والتراجع"
+            />
 
             {/* Summary Badges */}
             <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800/80 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2 text-xs shrink-0">
@@ -266,11 +257,11 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
                         {singleItem.oldStatus || "فارغ"}
                       </span>
                       <ArrowLeft className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70 font-bold">
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70 font-bold">
                         {pending.targetStatus}
                       </span>
                     </div>
@@ -502,21 +493,21 @@ export const PriceInputModal: React.FC<PriceInputModalProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onCancel}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
-              >
-                إلغاء وتراجع
-              </button>
+            <div className={UI_MODAL_FOOTER} dir="rtl">
               <button
                 type="submit"
                 disabled={!validation.isValid}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 text-white shadow-sm`}
               >
                 <Check className="w-4 h-4" />
                 <span>تأكيد وحفظ</span>
+              </button>
+              <button
+                type="button"
+                onClick={onCancel}
+                className={UI_BTN_CANCEL}
+              >
+                إلغاء وتراجع
               </button>
             </div>
           </motion.form>

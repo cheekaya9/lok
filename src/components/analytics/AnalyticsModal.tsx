@@ -1,5 +1,10 @@
 import React from "react";
-import { X, BarChart3 } from "lucide-react";
+import { BarChart3 } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import {
   BarChart,
   Bar,
@@ -42,28 +47,17 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/68 shadow-2xl z-50 overflow-y-auto flex items-center justify-center p-4 md:p-8">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col">
-        <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/40">
-          <div>
-            <h3 className="font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-blue-500" />
-              لوحة إحصائيات والتحليلات البيانية
-            </h3>
-            <p className="text-[11px] text-slate-500">توزيع الشحنات والسيولة المالية للمندوبين والراسلين فورياً</p>
-          </div>
-          <button 
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            title="إغلاق"
-            className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <div className={`${UI_MODAL_BACKDROP} z-50 overflow-y-auto p-4 md:p-8`} dir="rtl">
+      <div className={`${UI_MODAL_SHELL} max-w-5xl max-h-[90vh]`} role="dialog" aria-modal="true">
+        <ModalHeader
+          icon={<BarChart3 className="w-4 h-4" />}
+          iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+          title="لوحة الإحصائيات والتحليلات البيانية"
+          subtitle="توزيع الشحنات والسيولة المالية للمندوبين والراسلين فورياً"
+          onClose={onClose}
+        />
 
-        <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
+        <div className="p-4 space-y-4 overflow-y-auto flex-1">
           
           {/* KPIs Header in Analytics */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -97,8 +91,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             
             {/* 1. Status distribution graph */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-100 dark:border-slate-800">
-              <h4 className="text-xs font-black text-slate-700 dark:text-slate-350 mb-4">توزيع الشحنات حسب الحالات</h4>
+            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+              <h4 className="text-xs font-black text-slate-700 dark:text-slate-300 mb-4">توزيع الشحنات حسب الحالات</h4>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
@@ -123,8 +117,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             </div>
 
             {/* 2. Rep Performance metrics */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-100 dark:border-slate-800">
-              <h4 className="text-xs font-black text-slate-700 dark:text-slate-350 mb-4">أكثر المناديب إنجازاً للتوصيل (الأعلى تسليماً)</h4>
+            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+              <h4 className="text-xs font-black text-slate-700 dark:text-slate-300 mb-4">أكثر المناديب إنجازاً للتوصيل (الأعلى تسليماً)</h4>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartRepPerformance}>
@@ -138,8 +132,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             </div>
 
             {/* 3. Cash accumulation by statuses */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-100 dark:border-slate-800 md:col-span-2">
-              <h4 className="text-xs font-black text-slate-700 dark:text-slate-350 mb-4">الأموال الإجمالية المحصلة/المؤجلة لكل حالة</h4>
+            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm md:col-span-2">
+              <h4 className="text-xs font-black text-slate-700 dark:text-slate-300 mb-4">الأموال الإجمالية المحصلة/المؤجلة لكل حالة</h4>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartCashByStatus}>

@@ -115,7 +115,7 @@ export async function exportShipmentsToPdf({
   <meta charset="UTF-8" />
   <title>${safeDocTitle}</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Kufi+Arabic:wght@600;700;800&family=Tajawal:wght@400;500;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
 
     @page {
       size: A4 landscape;
@@ -133,7 +133,7 @@ export async function exportShipmentsToPdf({
       padding: 0;
       background: #ffffff;
       color: #0f172a;
-      font-family: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif;
+      font-family: 'Alexandria', 'Segoe UI', Tahoma, Arial, sans-serif;
       direction: rtl;
       font-size: 9.5px;
       line-height: 1.35;
@@ -154,7 +154,7 @@ export async function exportShipmentsToPdf({
 
     .brand-block h1 {
       margin: 0;
-      font-family: 'Noto Kufi Arabic', 'Tajawal', sans-serif;
+      font-family: 'Alexandria', sans-serif;
       font-size: 14px;
       font-weight: 800;
       color: #0f172a;
@@ -236,7 +236,7 @@ export async function exportShipmentsToPdf({
     th {
       background: #1d4ed8;
       color: #ffffff;
-      font-family: 'Noto Kufi Arabic', 'Tajawal', sans-serif;
+      font-family: 'Alexandria', sans-serif;
       font-weight: 700;
       font-size: 8.5px;
       padding: 6px 5px;

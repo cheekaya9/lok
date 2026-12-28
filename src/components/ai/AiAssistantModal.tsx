@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Sparkles,
-  X,
   Send,
   Loader2,
   Trash2,
@@ -12,6 +11,11 @@ import {
   Minimize2,
   Filter,
 } from "lucide-react";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_MODAL_BACKDROP,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 import { ActionHistoryEntry, InvoiceRow } from "../../types";
 import type { UserAccountRow } from "../../utils/accountsApi";
 import type { DailyArchiveMode, DailySummaries } from "../../utils/invoicesApi";
@@ -346,75 +350,58 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/55 flex items-center justify-center p-3 sm:p-4"
+      className={`${UI_MODAL_BACKDROP} z-[100] p-3 sm:p-4`}
       dir="rtl"
     >
       <div
-        className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-150 ${
+        className={`${UI_MODAL_SHELL} transition-all duration-150 ${
           expanded
-            ? "w-full max-w-5xl h-[90vh]"
-            : "w-full max-w-3xl h-[82vh] min-h-[480px]"
+            ? "max-w-5xl h-[90vh]"
+            : "max-w-3xl h-[82vh] min-h-[480px]"
         }`}
+        role="dialog"
+        aria-modal="true"
       >
         {/* Header (Draggable) */}
-        <div
-          data-modal-drag-header="true"
-          className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between gap-3 shrink-0"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-              <Sparkles className="w-4.5 h-4.5" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                المساعد الذكي الداخلي
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                يقرأ كافة الشحنات والسجلات والأسعار واليوميات مباشرة من التطبيق بدقة تامة
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {messages.length > 0 && (
+        <ModalHeader
+          icon={<Sparkles className="w-4 h-4" />}
+          iconBoxClassName="bg-indigo-600 text-white"
+          title="المساعد الذكي الداخلي"
+          subtitle="يقرأ كافة الشحنات والسجلات والأسعار واليوميات مباشرة من التطبيق بدقة تامة"
+          onClose={onClose}
+          actions={
+            <>
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessages([]);
+                    memoryRef.current = {};
+                    inputRef.current?.focus();
+                  }}
+                  title="محادثة جديدة"
+                  aria-label="محادثة جديدة"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  setMessages([]);
-                  memoryRef.current = {};
-                  inputRef.current?.focus();
-                }}
-                title="محادثة جديدة"
-                aria-label="محادثة جديدة"
-                className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                onClick={() => setExpanded((prev) => !prev)}
+                title={expanded ? "تصغير النافذة" : "توسيع النافذة"}
+                aria-label={expanded ? "تصغير النافذة" : "توسيع النافذة"}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                <Trash2 className="w-4 h-4" />
+                {expanded ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              title={expanded ? "تصغير النافذة" : "توسيع النافذة"}
-              aria-label={expanded ? "تصغير النافذة" : "توسيع النافذة"}
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              {expanded ? (
-                <Minimize2 className="w-4 h-4" />
-              ) : (
-                <Maximize2 className="w-4 h-4" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              title="إغلاق"
-              aria-label="إغلاق"
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {/* Live Data Scope Strip */}
         <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800/80 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">

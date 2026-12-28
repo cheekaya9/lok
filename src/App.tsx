@@ -86,6 +86,15 @@ import { ColumnValueControl, type ColumnOption } from "./components/ui/ColumnVal
 import { RepAccountDropdown } from "./components/ui/RepAccountDropdown";
 import { CreateRepAccountModal } from "./components/ui/CreateRepAccountModal";
 import { LightShippingLogo } from "./components/ui/LightShippingLogo";
+import { ModalHeader } from "./components/ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_INPUT,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "./components/ui/surfaceStyles";
 import { DailyFilterBar } from "./components/filters/DailyFilterBar";
 import type {
   EditConfirmChangeItem,
@@ -2019,6 +2028,32 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [authUser?.id]);
 
+  // Track elapsed minutes since the last database refresh to draw attention to the Refresh button
+  const lastRefreshAtRef = useRef<number>(Date.now());
+  const [minutesSinceRefresh, setMinutesSinceRefresh] = useState<number>(0);
+
+  const resetRefreshTimer = useCallback(() => {
+    lastRefreshAtRef.current = Date.now();
+    setMinutesSinceRefresh(0);
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) {
+      resetRefreshTimer();
+      return;
+    }
+    const updateElapsed = () => {
+      const elapsedMins = Math.floor((Date.now() - lastRefreshAtRef.current) / 60000);
+      setMinutesSinceRefresh((prev) => (prev === elapsedMins ? prev : elapsedMins));
+    };
+    const intervalId = window.setInterval(updateElapsed, 10000);
+    document.addEventListener("visibilitychange", updateElapsed);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", updateElapsed);
+    };
+  }, [authUser, resetRefreshTimer]);
+
   // Helper to load daily summaries and/or selected dailies from Supabase with cancellation
   const loadDailiesData = useCallback(
     async (opts: {
@@ -2069,6 +2104,7 @@ export default function App() {
           setCurrentPage(1);
           setFileName("");
           setDataError("");
+          if (opts.refreshSummaries) resetRefreshTimer();
           return [];
         }
 
@@ -2091,6 +2127,7 @@ export default function App() {
             ? `يومية: ${effectiveDailies[0]}${modeSuffix}`
             : `${effectiveDailies.length} يوميات مختارة${modeSuffix}`
         );
+        resetRefreshTimer();
         return rows;
       } catch (err: any) {
         if (seq !== loadSeqRef.current || controller.signal.aborted || isAbortError(err)) {
@@ -2106,7 +2143,7 @@ export default function App() {
         }
       }
     },
-    [cancelActiveLoad, persistDailySelection]
+    [cancelActiveLoad, persistDailySelection, resetRefreshTimer]
   );
 
   const handleDailyModeChange = useCallback(
@@ -6986,16 +7023,16 @@ export default function App() {
         <head>
           <title>طباعة بوليصات الفواتير</title>
           <style>
-            @import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@600;700;800&family=Tajawal:wght@400;500;700&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700;800&display=swap');
             body { 
-              font-family: 'Tajawal', 'Noto Kufi Arabic', sans-serif; 
+              font-family: 'Alexandria', sans-serif; 
               direction: rtl; 
               padding: 20px; 
               background: #fff;
               color: #000;
             }
             h1, h2, h3, .header {
-              font-family: 'Noto Kufi Arabic', 'Tajawal', sans-serif;
+              font-family: 'Alexandria', sans-serif;
             }
             .grid {
               display: grid;
@@ -7330,8 +7367,8 @@ export default function App() {
   const renderCardByConfig = (card: StatCardConfig) => {
     const isSelected = activeStatTab === card.key;
     const isInfoPulsing = pulsingStatCardKey === card.key;
-    const baseCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border transition-transform duration-100 select-none flex flex-col justify-between h-[58px] shadow-xs cursor-pointer active:scale-95";
-    const staticCardClass = "relative overflow-hidden p-2 px-3 rounded-xl border select-none flex flex-col justify-between h-[58px] shadow-xs cursor-default";
+    const baseCardClass = "relative overflow-hidden px-3 py-2 rounded-2xl border transition-transform duration-100 select-none flex flex-col justify-between h-[58px] shadow-sm cursor-pointer active:scale-95";
+    const staticCardClass = "relative overflow-hidden px-3 py-2 rounded-2xl border select-none flex flex-col justify-between h-[58px] shadow-sm cursor-default";
     const pulseClass = (colorClass: string, active: boolean) =>
       active ? `animate-stat-card-blink ${colorClass}` : "hover:-translate-y-0.5";
 
@@ -7373,7 +7410,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="إجمالي الشحنات">إجمالي الشحنات</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="إجمالي الشحنات">إجمالي الشحنات</span>
               <FileSpreadsheet className={`w-4 h-4 shrink-0 opacity-90 ${isTotalActive ? "text-white" : "text-blue-600 dark:text-blue-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isTotalActive ? "text-white" : "text-blue-950 dark:text-blue-100"}`}>{invoiceStatistics.total}</p>
@@ -7397,7 +7434,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="المطابق للبحث">المطابق للبحث</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="المطابق للبحث">المطابق للبحث</span>
               <Search className={`w-4 h-4 shrink-0 opacity-90 ${isInfoPulsing ? "text-white" : isDistinct ? "text-sky-600 dark:text-sky-400" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isInfoPulsing ? "text-white" : isDistinct ? "text-sky-950 dark:text-sky-100" : "text-amber-950 dark:text-amber-100"}`}>{filteredInvoices.length}</p>
@@ -7418,7 +7455,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بمندوب">بمندوب</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="بمندوب">بمندوب</span>
               <UserCheck className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-teal-600 dark:text-teal-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-teal-950 dark:text-teal-100"}`}>{scopedStatCardsStats.withRep}</p>
@@ -7441,7 +7478,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون مندوب">بدون مندوب</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="بدون مندوب">بدون مندوب</span>
               <UserMinus className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : isDistinct ? "text-amber-600 dark:text-amber-400" : "text-orange-600 dark:text-orange-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : isDistinct ? "text-amber-950 dark:text-amber-100" : "text-orange-950 dark:text-orange-100"}`}>{scopedStatCardsStats.withoutRep}</p>
@@ -7462,7 +7499,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مكرر">مكرر</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="مكرر">مكرر</span>
               <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.totalDuplicate}</p>
@@ -7483,7 +7520,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون هاتف">بدون هاتف</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="بدون هاتف">بدون هاتف</span>
               <PhoneOff className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-red-600 dark:text-red-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-red-950 dark:text-red-100"}`}>{scopedStatCardsStats.withoutPhone}</p>
@@ -7504,7 +7541,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="بدون مبلغ">بدون مبلغ</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="بدون مبلغ">بدون مبلغ</span>
               <AlertCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-slate-600 dark:text-slate-300"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-slate-900 dark:text-white"}`}>{scopedStatCardsStats.withoutAmount}</p>
@@ -7538,7 +7575,7 @@ export default function App() {
             title="عرض الشحنات التي لها نفس الكود داخل نفس اليومية"
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="كود مكرر">كود مكرر</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="كود مكرر">كود مكرر</span>
               <AlertTriangle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : isDistinct ? "text-fuchsia-600 dark:text-fuchsia-400" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : isDistinct ? "text-fuchsia-950 dark:text-fuchsia-100" : scopedStatCardsStats.duplicateCodeCount > 0 ? "text-rose-800 dark:text-rose-200" : "text-rose-950 dark:text-rose-100"}`}>{scopedStatCardsStats.duplicateCodeCount}</p>
@@ -7559,7 +7596,7 @@ export default function App() {
             <div className="flex justify-between items-start gap-1">
               <div className="flex items-center gap-1.5 truncate">
                 <span className={`w-2 h-2 rounded-full shrink-0 animate-pulse ${isSelected ? "bg-white" : "bg-indigo-500"}`} />
-                <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="قيد التوصيل">قيد التوصيل</span>
+                <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="قيد التوصيل">قيد التوصيل</span>
               </div>
               <Clock className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
@@ -7579,7 +7616,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="تم">تم</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="تم">تم</span>
               <CheckCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-emerald-600 dark:text-emerald-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`}>{filteredDeliveryStats.doneCount}</p>
@@ -7598,7 +7635,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="تعديل سعر">تعديل سعر</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="تعديل سعر">تعديل سعر</span>
               <TrendingUp className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-amber-950 dark:text-amber-100"}`}>{filteredDeliveryStats.adjustedCount}</p>
@@ -7618,9 +7655,9 @@ export default function App() {
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate pr-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider truncate block" title="شحن">شحن</span>
+                <span className="text-[11px] font-bold uppercase tracking-wider truncate block" title="شحن">شحن</span>
                 {!isSelected && (
-                  <span className="text-[8.5px] block truncate leading-none mt-0.5 font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                  <span className="text-[10px] block truncate leading-none mt-0.5 font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
                     {formatCurrency(filteredDeliveryStats.shippingTotalMoney)}
                   </span>
                 )}
@@ -7643,7 +7680,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مؤجل">مؤجل</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="مؤجل">مؤجل</span>
               <CalendarCheck2 className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-purple-600 dark:text-purple-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-purple-950 dark:text-purple-100"}`}>{filteredDeliveryStats.deferredCount}</p>
@@ -7662,7 +7699,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="الغاء">الغاء</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="الغاء">الغاء</span>
               <XCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-rose-600 dark:text-rose-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none ${isSelected ? "text-white" : "text-rose-950 dark:text-rose-100"}`}>{filteredDeliveryStats.cancelCount}</p>
@@ -7682,7 +7719,7 @@ export default function App() {
             title="عرض شحنات مجاش"
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="مجاش">مجاش</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="مجاش">مجاش</span>
               <UserX className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-orange-600 dark:text-orange-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-orange-950 dark:text-orange-100"}`}>{filteredDeliveryStats.majashCount}</p>
@@ -7702,7 +7739,7 @@ export default function App() {
             title="عرض الشحنات المعلقة"
           >
             <div className="flex justify-between items-start gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate" title="معلق">معلق</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider truncate" title="معلق">معلق</span>
               <PauseCircle className={`w-4 h-4 shrink-0 opacity-90 ${isSelected ? "text-white" : "text-yellow-600 dark:text-yellow-400"}`} />
             </div>
             <p className={`text-[14.5px] font-black tracking-tight leading-none tabular-nums ${isSelected ? "text-white" : "text-yellow-950 dark:text-yellow-100"}`}>{filteredDeliveryStats.pendingHoldCount}</p>
@@ -7720,7 +7757,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-emerald-50" : ""}`} title="المدفوع">المدفوع</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-emerald-50" : ""}`} title="المدفوع">المدفوع</span>
               <DollarSign className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-emerald-100" : "text-emerald-600 dark:text-emerald-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-emerald-950 dark:text-emerald-100"}`} title={formatCurrency(visibleStats.paidTotal)}>
@@ -7741,8 +7778,8 @@ export default function App() {
           >
             <div className="flex justify-between items-start gap-1">
               <div className="truncate">
-                <span className={`text-[10px] font-bold uppercase tracking-wider truncate block ${isDistinct ? "text-violet-50" : ""}`} title="عمولة المندوب">عمولة المندوب</span>
-                <span className={`text-[8.5px] block truncate leading-none ${isDistinct ? "text-violet-200" : "text-violet-600/80 dark:text-violet-300/80"}`}>المناديب: {visibleStats.visibleRepsCount}</span>
+                <span className={`text-[11px] font-bold uppercase tracking-wider truncate block ${isDistinct ? "text-violet-50" : ""}`} title="عمولة المندوب">عمولة المندوب</span>
+                <span className={`text-[10px] block truncate leading-none ${isDistinct ? "text-violet-200" : "text-violet-600/80 dark:text-violet-300/80"}`}>المناديب: {visibleStats.visibleRepsCount}</span>
               </div>
               <HelpCircle className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-violet-100" : "text-violet-600 dark:text-violet-400"}`} />
             </div>
@@ -7763,7 +7800,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-sky-50" : ""}`} title="بعد خصم العمولة">بعد خصم العمولة</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-sky-50" : ""}`} title="بعد خصم العمولة">بعد خصم العمولة</span>
               <Coins className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-sky-100" : "text-sky-600 dark:text-sky-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-sky-950 dark:text-sky-100"}`} title={formatCurrency(visibleStats.afterCommissionTotal)}>
@@ -7783,7 +7820,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-amber-50" : ""}`} title="التوريد">التوريد</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-amber-50" : ""}`} title="التوريد">التوريد</span>
               <ArrowDownToLine className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-amber-100" : "text-amber-600 dark:text-amber-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-amber-950 dark:text-amber-100"}`} title={formatCurrency(visibleStats.tawreedTotal)}>
@@ -7803,7 +7840,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-slate-100" : ""}`} title="المبلغ">المبلغ</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-slate-100" : ""}`} title="المبلغ">المبلغ</span>
               <Banknote className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-slate-200" : "text-blue-600 dark:text-blue-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-blue-950 dark:text-blue-100"}`} title={formatCurrency(visibleStats.amountColTotal)}>
@@ -7823,7 +7860,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-cyan-50" : ""}`} title="الشحن">الشحن</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-cyan-50" : ""}`} title="الشحن">الشحن</span>
               <Truck className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-cyan-100" : "text-teal-600 dark:text-teal-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-teal-950 dark:text-teal-100"}`} title={formatCurrency(visibleStats.shippingColTotal)}>
@@ -7843,7 +7880,7 @@ export default function App() {
             }`}
           >
             <div className="flex justify-between items-start gap-1">
-              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-indigo-50" : ""}`} title="الصافي">الصافي</span>
+              <span className={`text-[11px] font-bold uppercase tracking-wider truncate ${isDistinct ? "text-indigo-50" : ""}`} title="الصافي">الصافي</span>
               <Scale className={`w-4 h-4 shrink-0 opacity-90 ${isDistinct ? "text-indigo-100" : "text-indigo-600 dark:text-indigo-400"}`} />
             </div>
             <p className={`text-[13px] font-black tracking-tight leading-none tabular-nums ${isDistinct ? "text-white" : "text-indigo-950 dark:text-indigo-100"}`} title={formatCurrency(visibleStats.netColTotal)}>
@@ -8039,54 +8076,65 @@ export default function App() {
               isLoadingSummaries={isSummariesLoading}
               onModeChange={handleDailyModeChange}
               onApplyDailies={handleApplyDailies}
-              middle={
-                <>
+              middle={(() => {
+                const isRefreshing = isDataLoading || isSummariesLoading;
+                const isStale = !isRefreshing && minutesSinceRefresh >= 1;
+                const isVeryStale = !isRefreshing && minutesSinceRefresh >= 5;
+                const minuteLabel =
+                  minutesSinceRefresh === 1
+                    ? "دقيقة واحدة"
+                    : minutesSinceRefresh === 2
+                    ? "دقيقتين"
+                    : minutesSinceRefresh >= 3 && minutesSinceRefresh <= 10
+                    ? `${minutesSinceRefresh} دقائق`
+                    : `${minutesSinceRefresh} دقيقة`;
+
+                return (
                   <button
                     type="button"
                     onClick={handleRefresh}
-                    disabled={isDataLoading || isSummariesLoading}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-                    title="تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
-                    aria-label="تحديث"
+                    disabled={isRefreshing}
+                    className={`relative p-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
+                      isVeryStale
+                        ? "border-rose-400 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60"
+                        : isStale
+                        ? "border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60"
+                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    }`}
+                    title={
+                      isStale
+                        ? `آخر تحديث منذ ${minuteLabel} — اضغط لتحديث الشحنات وقائمة اليوميات`
+                        : "تحديث الشحنات وقائمة اليوميات من قاعدة البيانات"
+                    }
+                    aria-label={isStale ? `تحديث (مضى ${minuteLabel})` : "تحديث"}
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        isDataLoading || isSummariesLoading ? "animate-spin text-blue-600" : ""
-                      }`}
+                      className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-blue-600" : ""}`}
                     />
+                    {isStale && (
+                      <span
+                        className="absolute -top-2 -left-2 flex h-4 min-w-[16px] items-center justify-center pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        <span
+                          className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${
+                            isVeryStale ? "bg-rose-400" : "bg-amber-400"
+                          }`}
+                        />
+                        <span
+                          className={`relative inline-flex items-center justify-center rounded-full px-1 h-4 min-w-[16px] text-[9px] font-black font-mono tabular-nums text-white shadow-sm leading-none ${
+                            isVeryStale ? "bg-rose-600" : "bg-amber-500"
+                          }`}
+                        >
+                          {minutesSinceRefresh > 99 ? "99+" : minutesSinceRefresh}
+                        </span>
+                      </span>
+                    )}
                   </button>
-
-                  <div className="relative flex-1 min-w-[130px]">
-                    <input
-                      type="text"
-                      placeholder="🔍 ابدأ البحث الفوري اللحظي..."
-                      value={searchQuery}
-                      onChange={(e) => {
-                        setSearchQuery(e.target.value);
-                        setCurrentPage(1);
-                      }}
-                      className="w-full pr-8 pl-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 dark:text-white transition-all font-medium"
-                    />
-                    <Search className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  </div>
-                </>
-              }
+                );
+              })()}
               actions={
                 <>
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className={`px-2.5 py-1.5 text-[11.5px] font-bold border rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
-                      isFilterActive
-                        ? "border-rose-400 text-rose-700 bg-rose-100 hover:bg-rose-200 animate-flash-rose dark:bg-rose-950/55 dark:text-rose-250 dark:border-rose-800"
-                        : "border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 dark:border-rose-950/30 dark:bg-rose-950/20 dark:text-rose-400"
-                    }`}
-                    title="مسح كافة شروط البحث والتصفية المطبقة"
-                  >
-                    مسح الفلاتر ({activeFiltersCount})
-                  </button>
-
-                  <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
                   <button
                     type="button"
@@ -8218,30 +8266,6 @@ export default function App() {
         );
       })()}
 
-      {/* Top Mouse Drag-Resize Handle (drag up to expand table upward, double-click to reset) */}
-      <div className="px-4 pt-1 shrink-0">
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          onMouseDown={startWorkspaceResize("top")}
-          onDoubleClick={resetWorkspaceHeight}
-          title="اسحب لأعلى لتوسيع جدول الشحنات والفلاتر للأعلى أو لأسفل للتصغير • نقرتين لإعادة الضبط"
-          className={`group h-2.5 w-full rounded-full flex items-center justify-center cursor-ns-resize select-none transition-colors ${
-            isResizingWorkspace
-              ? "bg-blue-500/20"
-              : "hover:bg-blue-500/15"
-          }`}
-        >
-          <span
-            className={`w-16 h-1 rounded-full transition-colors ${
-              isResizingWorkspace
-                ? "bg-blue-600 dark:bg-blue-400"
-                : "bg-slate-300 dark:bg-slate-700 group-hover:bg-blue-500 dark:group-hover:bg-blue-400"
-            }`}
-          />
-        </div>
-      </div>
-
       {/* Main Core Operations Area */}
       <main
         ref={mainWorkspaceRef}
@@ -8285,7 +8309,7 @@ export default function App() {
 
                 {sidebarSelectedFiltersCount > 0 && (
                   <span 
-                    className="px-1.5 py-0.5 text-[9px] font-black bg-blue-500 text-white rounded-md shadow-sm select-none inline-flex items-center justify-center min-w-[18px] h-4.5"
+                    className="px-1.5 py-0.5 text-[10px] font-black bg-blue-500 text-white rounded-lg shadow-sm select-none inline-flex items-center justify-center min-w-[18px] h-5"
                     title={`عدد الفلاتر الجانبية المفعلة: ${sidebarSelectedFiltersCount}`}
                   >
                     {sidebarSelectedFiltersCount}
@@ -8510,13 +8534,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white border border-blue-500 dark:border-blue-400 rounded-lg transition-all flex items-center gap-1.5 text-xs font-extrabold cursor-pointer shrink-0 animate-filter-blink"
+                className="h-9 px-3 bg-blue-600 hover:bg-blue-700 text-white border border-blue-500 dark:border-blue-400 rounded-xl transition-all flex items-center gap-1.5 text-xs font-extrabold cursor-pointer shrink-0 animate-filter-blink"
                 title="إظهار التصفية السريعة الجانبية"
               >
                 <Filter className="w-3.5 h-3.5 shrink-0" />
                 <span>التصفية</span>
                 {sidebarSelectedFiltersCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-black bg-white text-blue-700 rounded-md leading-none font-mono">
+                  <span className="px-1.5 py-0.5 text-[11px] font-black bg-white text-blue-700 rounded-lg leading-none font-mono">
                     {sidebarSelectedFiltersCount}
                   </span>
                 )}
@@ -8527,7 +8551,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIsAddDataModalOpen(true)}
-              className="px-2.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+              className="h-9 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
               title="إضافة شحنات باللصق أو من ملف إكسل"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -8540,7 +8564,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-                    className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center gap-1 transition-all cursor-pointer"
+                    className="h-9 px-3 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm flex items-center gap-1 transition-all cursor-pointer"
                     title="تصدير الشحنات"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -8590,7 +8614,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={triggerLabelsPrint}
-                  className="px-2.5 py-1.5 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                  className="h-9 px-3 text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
                   title="طباعة بوليصات الفواتير المحددة للتوصيل"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -8600,7 +8624,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsBulkActionChooserOpen(true)}
-                  className="px-2.5 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                  className="h-9 px-3 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
                   title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -8608,6 +8632,34 @@ export default function App() {
                 </button>
               </>
             )}
+
+            <div className="relative w-36 sm:w-44 shrink-0">
+              <input
+                type="text"
+                placeholder="بحث فوري..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className={`${UI_INPUT} w-full pr-7 pl-2`}
+                aria-label="البحث الفوري"
+              />
+              <Search className="w-3.5 h-3.5 absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            </div>
+
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className={`h-9 px-2.5 text-[11px] font-bold border rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
+                isFilterActive
+                  ? "border-rose-400 text-rose-700 bg-rose-100 hover:bg-rose-200 animate-flash-rose dark:bg-rose-950/55 dark:text-rose-250 dark:border-rose-800"
+                  : "border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 dark:border-rose-950/30 dark:bg-rose-950/20 dark:text-rose-400"
+              }`}
+              title="مسح كافة شروط البحث والتصفية المطبقة"
+            >
+              مسح الفلاتر ({activeFiltersCount})
+            </button>
 
             <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
@@ -9103,7 +9155,7 @@ export default function App() {
 
                     {/* Sequential row number column */}
                     <th
-                      className="w-12 px-2 py-3 text-center font-bold text-xs text-white bg-emerald-600 dark:bg-emerald-700 border-b border-emerald-500/60 dark:border-emerald-600/60 select-none"
+                      className="w-12 px-2 py-2.5 text-center font-bold text-[11px] text-white bg-emerald-600 dark:bg-emerald-700 border-b border-emerald-500/60 dark:border-emerald-600/60 select-none"
                       title="ترقيم الصفوف"
                     >
                       #
@@ -9165,7 +9217,7 @@ export default function App() {
                       return (
                         <th 
                           key={col.key} 
-                          className={`relative px-3 py-3 font-bold text-xs border-b text-right group select-none overflow-visible align-middle transition-colors ${
+                          className={`relative px-2.5 py-2.5 font-bold text-[11px] border-b text-right group select-none overflow-visible align-middle transition-colors ${
                             isColFiltered
                               ? "animate-col-filter-flash text-yellow-100 border-yellow-300"
                               : "text-white border-emerald-500/60 dark:border-emerald-600/60"
@@ -9644,7 +9696,7 @@ export default function App() {
                             >
                               <button
                                 onClick={() => fastAssignRepToRow(row._id)}
-                                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg cursor-pointer truncate inline-block text-center align-middle transition-all ${
+                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg cursor-pointer truncate inline-block text-center align-middle transition-all ${
                                   quickRepName.trim()
                                     ? "bg-orange-600 hover:bg-orange-500 text-white shadow shadow-orange-500/10 hover:scale-105 active:scale-95"
                                     : "text-slate-450 dark:text-slate-600 bg-transparent cursor-default"
@@ -10063,32 +10115,24 @@ export default function App() {
       {/* Bulk Update / QR Chooser Modal */}
       {isBulkActionChooserOpen && (
         <div
-          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-50`}
           onClick={() => setIsBulkActionChooserOpen(false)}
           role="dialog"
           aria-modal="true"
           aria-label="اختيار إجراء التحديث الجماعي أو QR"
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             dir="rtl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 text-indigo-500 shrink-0" />
-                <span>اختر طريقة التحديث</span>
-              </h3>
-              <button
-                type="button"
-                aria-label="إغلاق"
-                title="إغلاق"
-                onClick={() => setIsBulkActionChooserOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<RefreshCw className="w-4 h-4" />}
+              iconBoxClassName="bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
+              title="اختر طريقة التحديث"
+              subtitle="مسح الباركود أو التحديث الجماعي للشحنات"
+              onClose={() => setIsBulkActionChooserOpen(false)}
+            />
 
             <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
@@ -10135,32 +10179,18 @@ export default function App() {
 
       {/* Dynamic Bulk Update Modal */}
       {isBulkUpdateModalOpen && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col h-[85vh]">
-            {/* Header */}
-            <div
-              data-drag-handle="true"
-              className="p-4 bg-slate-50 dark:bg-slate-950/40 border-b border-zinc-100 dark:border-slate-800 flex items-center justify-between"
-            >
-              <div>
-                <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-1.5 font-sans">
-                  <RefreshCw className="w-4 h-4 text-indigo-500 shrink-0 animate-spin-slow" />
-                  شاشة التحديث الجماعي للشحنات
-                </h3>
-              </div>
-              <button 
-                type="button"
-                aria-label="إغلاق"
-                title="إغلاق"
-                onClick={() => {
-                  setIsBulkUpdateModalOpen(false);
-                  clearBulkUpdateSearch();
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <div className={`${UI_MODAL_BACKDROP} z-50`}>
+          <div className={`${UI_MODAL_SHELL} max-w-5xl h-[85vh]`}>
+            <ModalHeader
+              icon={<RefreshCw className="w-4 h-4 animate-spin-slow" />}
+              iconBoxClassName="bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
+              title="شاشة التحديث الجماعي للشحنات"
+              subtitle="اختر اليوميات وحدد الشحنات للتحديث الجماعي"
+              onClose={() => {
+                setIsBulkUpdateModalOpen(false);
+                clearBulkUpdateSearch();
+              }}
+            />
 
             {/* Content Container (Top Controls, Bottom Full-Width Table) */}
             <div className="p-5 flex-1 overflow-y-auto flex flex-col gap-4 h-full">
@@ -10655,7 +10685,7 @@ export default function App() {
                             {bulkSelectedDailies.length > 1 && (
                               <td className="p-2 whitespace-nowrap">
                                 <span
-                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                                  className={`px-1.5 py-0.5 rounded-lg text-[11px] font-bold ${
                                     bulkDailyMode === "archived"
                                       ? "bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300"
                                       : "bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300"
@@ -10695,11 +10725,11 @@ export default function App() {
                             </td>
                             <td className="p-2 whitespace-nowrap">
                               {inv.rep ? (
-                                <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
                                   {inv.rep}
                                 </span>
                               ) : (
-                                <span className="text-slate-400 text-[10px]">-</span>
+                                <span className="text-slate-400 text-[11px]">-</span>
                               )}
                             </td>
                             <td className="p-2 whitespace-nowrap">
@@ -10713,7 +10743,7 @@ export default function App() {
                                   unified === "قيد التوصيل" ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-455" :
                                   "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
                                 return (
-                                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${badgeClass}`}>
+                                  <span className={`px-1.5 py-0.5 rounded-lg text-[11px] font-black ${badgeClass}`}>
                                     {unified || inv.status || "غير محدد"}
                                   </span>
                                 );
@@ -10874,31 +10904,23 @@ export default function App() {
       {/* Sidebar Quick Filters Config Modal (rendered at root level above all toolbars) */}
       {isSidebarConfigOpen && (
         <div
-          className="fixed inset-0 bg-black/60 z-[120] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[120]`}
           dir="rtl"
           onClick={() => setIsSidebarConfigOpen(false)}
         >
           <div
-            className="w-full max-w-sm bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 text-right transform scale-100 transition-all"
+            className={`${UI_MODAL_SHELL} max-w-sm text-right`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-900 pb-3 mb-3">
-              <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <Settings className="w-4 h-4 text-blue-500 shrink-0" />
-                تخصيص الفلاتر الجانبية
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsSidebarConfigOpen(false)}
-                aria-label="إغلاق"
-                title="إغلاق"
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<Settings className="w-4 h-4" />}
+              iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+              title="تخصيص الفلاتر الجانبية"
+              subtitle="اختر الفلاتر الظاهرة ورتبها"
+              onClose={() => setIsSidebarConfigOpen(false)}
+            />
 
-            <div className="space-y-1.5 max-h-[350px] overflow-y-auto pr-1">
+            <div className="p-4 space-y-1.5 max-h-[350px] overflow-y-auto">
               {sidebarTabsConfig.map((tab, idx) => (
                 <div
                   key={tab.key}
@@ -10929,7 +10951,7 @@ export default function App() {
                         copy[idx - 1] = temp;
                         setSidebarTabsConfig(copy);
                       }}
-                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
+                      className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
                       title="ترتيب لأعلى"
                     >
                       <ChevronUp className="w-4 h-4" />
@@ -10944,7 +10966,7 @@ export default function App() {
                         copy[idx + 1] = temp;
                         setSidebarTabsConfig(copy);
                       }}
-                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
+                      className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
                       title="ترتيب لأسفل"
                     >
                       <ChevronDown className="w-4 h-4" />
@@ -10952,6 +10974,16 @@ export default function App() {
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className={UI_MODAL_FOOTER}>
+              <button
+                type="button"
+                onClick={() => setIsSidebarConfigOpen(false)}
+                className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 text-white`}
+              >
+                تم
+              </button>
             </div>
           </div>
         </div>
@@ -11116,37 +11148,24 @@ export default function App() {
 
       {/* Tauri Excel Export Success Dialog */}
       {showTauriSuccessAlert && tauriExportResult && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-          <motion.div 
+        <div className={`${UI_MODAL_BACKDROP} z-50`}>
+          <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.9, opacity: 0 }}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden text-right leading-relaxed"
+            className={`${UI_MODAL_SHELL} max-w-lg text-right leading-relaxed`}
             dir="rtl"
           >
-            <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-emerald-50/50 dark:bg-emerald-950/20 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center shrink-0">
-                  <FileSpreadsheet className="w-6 h-6 text-emerald-600 dark:text-emerald-450" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">تم التصدير بنجاح</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">تم حفظ وتصدير كافة ملفات الإكسل بكفاءة عالية على جهازك</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="إغلاق"
-                title="إغلاق"
-                onClick={() => setShowTauriSuccessAlert(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<FileSpreadsheet className="w-5 h-5" />}
+              iconBoxClassName="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
+              title="تم التصدير بنجاح"
+              subtitle="تم حفظ وتصدير كافة ملفات الإكسل بكفاءة عالية على جهازك"
+              onClose={() => setShowTauriSuccessAlert(false)}
+            />
 
-            <div className="p-6 space-y-4 text-xs font-sans">
-              <div className="space-y-2 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-xl border border-slate-100 dark:border-slate-850">
+            <div className="p-4 space-y-4 text-xs font-sans">
+              <div className="space-y-2 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                 <div className="flex items-start gap-1">
                   <span className="font-extrabold text-slate-700 dark:text-slate-300 min-w-[90px]">المجلد الداخلي:</span>
                   <span className="text-slate-900 dark:text-slate-100 font-mono break-all text-left flex-1" dir="ltr">
@@ -11169,13 +11188,13 @@ export default function App() {
 
               <div>
                 <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-2">الملفات التي تم تصديرها:</h4>
-                <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-100 dark:border-slate-800 rounded-xl p-3 bg-white dark:bg-slate-950">
+                <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-200 dark:border-slate-800 rounded-xl p-3 bg-white dark:bg-slate-950">
                   {tauriExportResult.file_names.map((name: string, idx: number) => {
                     const sizeKB = ((tauriExportResult.file_sizes[idx] || 0) / 1024).toFixed(1);
                     return (
                       <div key={idx} className="flex justify-between items-center bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-slate-800/40">
                         <span className="font-bold text-slate-800 dark:text-slate-200">{name}</span>
-                        <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">{sizeKB} KB</span>
+                        <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">{sizeKB} KB</span>
                       </div>
                     );
                   })}
@@ -11183,8 +11202,9 @@ export default function App() {
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-start">
+            <div className={UI_MODAL_FOOTER}>
               <button
+                type="button"
                 onClick={() => {
                   if (tauriExportResult?.export_folder_path) {
                     openExportFolder(tauriExportResult.export_folder_path).catch((err) => {
@@ -11192,9 +11212,16 @@ export default function App() {
                     });
                   }
                 }}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg shadow-emerald-500/15 cursor-pointer border-0"
+                className={`${UI_BTN} bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm`}
               >
                 📁 فتح المجلد
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTauriSuccessAlert(false)}
+                className={UI_BTN_CANCEL}
+              >
+                إغلاق
               </button>
             </div>
           </motion.div>
@@ -11421,7 +11448,7 @@ export default function App() {
       <AnimatePresence>
         {isDeleteConfirmOpen && (
           <div
-            className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-950/65"
+            className={`${UI_MODAL_BACKDROP} z-[125]`}
             onClick={() => {
               if (!isVerifyingDeletePassword) {
                 setIsDeleteConfirmOpen(false);
@@ -11437,7 +11464,7 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.12 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-right"
+              className={`${UI_MODAL_SHELL} max-w-md text-right`}
             >
               <form
                 onSubmit={(e) => {
@@ -11445,35 +11472,24 @@ export default function App() {
                   executeBulkDelete();
                 }}
               >
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-rose-50/60 dark:bg-rose-950/30 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
-                      <Trash2 className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                      تأكيد حذف الشحنات المحددة
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="اغلاق"
-                    title="اغلاق"
-                    disabled={isVerifyingDeletePassword}
-                    onClick={() => {
-                      setIsDeleteConfirmOpen(false);
-                      setDeletePassword("");
-                      setDeletePasswordError("");
-                    }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                <ModalHeader
+                  icon={<Trash2 className="w-4 h-4" />}
+                  iconBoxClassName="bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300"
+                  title="تأكيد حذف الشحنات المحددة"
+                  subtitle="تحقق من كلمة المرور قبل الحذف من قاعدة البيانات"
+                  closeLabel="اغلاق"
+                  closeDisabled={isVerifyingDeletePassword}
+                  onClose={() => {
+                    setIsDeleteConfirmOpen(false);
+                    setDeletePassword("");
+                    setDeletePasswordError("");
+                  }}
+                />
 
-                <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                <div className="p-4 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   <p className="font-bold">
                     هل أنت متأكد من حذف{" "}
-                    <span className="font-mono text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40">
+                    <span className="font-mono text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/40">
                       {selectedRowIds.size.toLocaleString("en-US")}
                     </span>{" "}
                     شحنة من قاعدة البيانات؟
@@ -11504,7 +11520,7 @@ export default function App() {
                           if (deletePasswordError) setDeletePasswordError("");
                         }}
                         placeholder="••••••"
-                        className="w-full pr-10 pl-10 py-2.5 text-sm font-mono text-left bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-500 disabled:opacity-60"
+                        className={`${UI_INPUT} w-full pr-10 pl-10 text-sm font-mono text-left focus:ring-rose-500/30 focus:border-rose-500 disabled:opacity-60`}
                       />
                       <Lock className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                       <button
@@ -11533,23 +11549,11 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={isVerifyingDeletePassword}
-                    onClick={() => {
-                      setIsDeleteConfirmOpen(false);
-                      setDeletePassword("");
-                      setDeletePasswordError("");
-                    }}
-                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    إلغاء
-                  </button>
+                <div className={UI_MODAL_FOOTER}>
                   <button
                     type="submit"
                     disabled={isVerifyingDeletePassword || !deletePassword.trim()}
-                    className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white shadow-sm`}
                   >
                     {isVerifyingDeletePassword ? (
                       <>
@@ -11562,6 +11566,18 @@ export default function App() {
                         <span>تأكيد الحذف ({selectedRowIds.size.toLocaleString("en-US")})</span>
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isVerifyingDeletePassword}
+                    onClick={() => {
+                      setIsDeleteConfirmOpen(false);
+                      setDeletePassword("");
+                      setDeletePasswordError("");
+                    }}
+                    className={UI_BTN_CANCEL}
+                  >
+                    إلغاء
                   </button>
                 </div>
               </form>
@@ -11618,7 +11634,7 @@ export default function App() {
       {isHoldModalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[115] bg-slate-950/65 flex items-center justify-center p-4 font-sans"
+            className={`${UI_MODAL_BACKDROP} z-[115] font-sans`}
             dir="rtl"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget && !isSubmittingHold) {
@@ -11626,77 +11642,55 @@ export default function App() {
               }
             }}
           >
-            <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                    <PauseCircle className="w-5 h-5" />
-                  </div>
-                  <div className="leading-tight min-w-0">
-                    <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                      تحويل الشحنات إلى «معلق»
-                    </h3>
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      سيتم تعليق {selectedRowIds.size.toLocaleString("en-US")} شحنة محددة وتسجيل السبب في سجل التغييرات
-                    </p>
+            <div className={`${UI_MODAL_SHELL} max-w-md`}>
+              <ModalHeader
+                icon={<PauseCircle className="w-5 h-5" />}
+                iconBoxClassName="bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                title="تحويل الشحنات إلى «معلق»"
+                subtitle={`سيتم تعليق ${selectedRowIds.size.toLocaleString("en-US")} شحنة محددة وتسجيل السبب في سجل التغييرات`}
+                closeDisabled={isSubmittingHold}
+                onClose={() => setIsHoldModalOpen(false)}
+              />
+
+              <form onSubmit={handleConfirmBulkHold}>
+                <div className="p-4 space-y-4">
+                  {holdReasonError && (
+                    <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{holdReasonError}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                      سبب التعليق <span className="text-rose-500">*</span>
+                    </label>
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      value={holdReasonInput}
+                      onChange={(e) => {
+                        setHoldReasonInput(e.target.value);
+                        if (holdReasonError) setHoldReasonError("");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape" && !isSubmittingHold) {
+                          e.stopPropagation();
+                          setIsHoldModalOpen(false);
+                        }
+                      }}
+                      disabled={isSubmittingHold}
+                      placeholder="اكتب سبب تحويل الشحنات إلى معلق..."
+                      className="w-full px-3 py-2 rounded-xl text-sm font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 resize-none disabled:opacity-60"
+                    />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsHoldModalOpen(false)}
-                  disabled={isSubmittingHold}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
-                  title="إغلاق"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              <form onSubmit={handleConfirmBulkHold} className="p-5 space-y-4">
-                {holdReasonError && (
-                  <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{holdReasonError}</span>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                    سبب التعليق <span className="text-rose-500">*</span>
-                  </label>
-                  <textarea
-                    rows={3}
-                    autoFocus
-                    value={holdReasonInput}
-                    onChange={(e) => {
-                      setHoldReasonInput(e.target.value);
-                      if (holdReasonError) setHoldReasonError("");
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape" && !isSubmittingHold) {
-                        e.stopPropagation();
-                        setIsHoldModalOpen(false);
-                      }
-                    }}
-                    disabled={isSubmittingHold}
-                    placeholder="اكتب سبب تحويل الشحنات إلى معلق..."
-                    className="w-full px-3 py-2 rounded-xl text-sm font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 resize-none disabled:opacity-60"
-                  />
-                </div>
-
-                <div className="pt-1 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsHoldModalOpen(false)}
-                    disabled={isSubmittingHold}
-                    className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer disabled:opacity-50"
-                  >
-                    إلغاء
-                  </button>
+                <div className={UI_MODAL_FOOTER}>
                   <button
                     type="submit"
                     disabled={isSubmittingHold}
-                    className="px-5 py-2 rounded-xl text-xs font-black bg-amber-600 hover:bg-amber-700 text-white shadow-sm shadow-amber-600/20 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                    className={`${UI_BTN} bg-amber-600 hover:bg-amber-700 text-white shadow-sm`}
                   >
                     {isSubmittingHold ? (
                       <>
@@ -11709,6 +11703,14 @@ export default function App() {
                         <span>تأكيد التعليق وتسجيل السبب</span>
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsHoldModalOpen(false)}
+                    disabled={isSubmittingHold}
+                    className={UI_BTN_CANCEL}
+                  >
+                    إلغاء
                   </button>
                 </div>
               </form>

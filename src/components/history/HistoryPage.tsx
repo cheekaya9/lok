@@ -33,6 +33,16 @@ import {
   formatHistoryEntryTime,
   toEnglishDigits,
 } from "../../utils/helpers";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_CARD,
+  UI_ICON_BOX,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 
 interface HistoryPageProps {
   history: ActionHistoryEntry[];
@@ -485,10 +495,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   return (
     <div className="flex-1 p-4 flex flex-col gap-3 max-w-[1440px] w-full mx-auto" dir="rtl">
       {/* Top Toolbar Card */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 flex flex-col gap-3">
+      <div className={`${UI_CARD} flex flex-col gap-3`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <div className={`${UI_ICON_BOX} bg-blue-100 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400`}>
               <History className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -832,31 +842,23 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Single Revert Confirmation Modal */}
       {pendingRevert && (
         <div
-          className="fixed inset-0 bg-black/68 z-[130] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[130]`}
           dir="rtl"
           onClick={() => setPendingRevert(null)}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="px-4 py-3 bg-amber-50 dark:bg-amber-950/35 border-b border-amber-200/70 dark:border-amber-800/60 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  تأكيد الرجوع عن التغيير
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingRevert(null)}
-                aria-label="إغلاق"
-                title="إغلاق"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-amber-100/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<AlertTriangle className="w-4 h-4" />}
+              iconBoxClassName="bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400"
+              title="تأكيد الرجوع عن التغيير"
+              subtitle="مراجعة تفاصيل العملية قبل استعادة القيمة السابقة"
+              onClose={() => setPendingRevert(null)}
+            />
 
             <div className="p-4 space-y-3 text-xs">
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -948,7 +950,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex justify-end pt-1">
+              <div className={`${UI_MODAL_FOOTER} -mx-4 -mb-4 mt-4`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -956,10 +958,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     setPendingRevert(null);
                     onRevertEntry(target);
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-colors cursor-pointer"
+                  className={`${UI_BTN} bg-amber-600 hover:bg-amber-700 text-white`}
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   <span>تأكيد الرجوع</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingRevert(null)}
+                  className={UI_BTN_CANCEL}
+                >
+                  إلغاء
                 </button>
               </div>
             </div>
@@ -970,31 +979,24 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Bulk Revert Confirmation Modal */}
       {isBulkConfirmOpen && (
         <div
-          className="fixed inset-0 bg-black/68 z-[130] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[130]`}
           dir="rtl"
           onClick={() => !isRevertingBulk && setIsBulkConfirmOpen(false)}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="px-4 py-3 bg-amber-50 dark:bg-amber-950/35 border-b border-amber-200/70 dark:border-amber-800/60 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  تأكيد التراجع الجماعي ({formatEnglishNumber(selectedRevertibleEntries.length)})
-                </h4>
-              </div>
-              <button
-                type="button"
-                disabled={isRevertingBulk}
-                onClick={() => setIsBulkConfirmOpen(false)}
-                aria-label="إغلاق"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-amber-100/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<AlertTriangle className="w-4 h-4" />}
+              iconBoxClassName="bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400"
+              title={`تأكيد التراجع الجماعي (${formatEnglishNumber(selectedRevertibleEntries.length)})`}
+              subtitle="سيتم حفظ التراجع لكل عملية محددة بالتسلسل"
+              onClose={() => !isRevertingBulk && setIsBulkConfirmOpen(false)}
+              closeDisabled={isRevertingBulk}
+            />
 
             <div className="p-4 space-y-3 text-xs">
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1042,20 +1044,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 })}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={isRevertingBulk}
-                  onClick={() => setIsBulkConfirmOpen(false)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  إلغاء
-                </button>
+              <div className={`${UI_MODAL_FOOTER} -mx-4 -mb-4 mt-4`}>
                 <button
                   type="button"
                   disabled={isRevertingBulk}
                   onClick={handleConfirmBulkRevert}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-70"
+                  className={`${UI_BTN} bg-amber-600 hover:bg-amber-700 text-white`}
                 >
                   {isRevertingBulk ? (
                     <>
@@ -1071,6 +1065,14 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     </>
                   )}
                 </button>
+                <button
+                  type="button"
+                  disabled={isRevertingBulk}
+                  onClick={() => setIsBulkConfirmOpen(false)}
+                  className={UI_BTN_CANCEL}
+                >
+                  إلغاء
+                </button>
               </div>
             </div>
           </div>
@@ -1080,33 +1082,24 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       {/* Password-Verified Bulk Delete History Modal (Manager / Admin Only) */}
       {isBulkDeleteOpen && canDelete && (
         <div
-          className="fixed inset-0 bg-black/72 z-[135] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[135]`}
           dir="rtl"
           onClick={closeBulkDeleteModal}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
           >
-            <div className="px-4 py-3 bg-rose-50 dark:bg-rose-950/35 border-b border-rose-200/70 dark:border-rose-800/60 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  تأكيد حذف سجل التغييرات ({formatEnglishNumber(selectedEntries.length)})
-                </h4>
-              </div>
-              <button
-                type="button"
-                disabled={isVerifyingDeletePassword}
-                onClick={closeBulkDeleteModal}
-                aria-label="إغلاق"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-rose-100/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={<Trash2 className="w-4 h-4" />}
+              iconBoxClassName="bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400"
+              title={`تأكيد حذف سجل التغييرات (${formatEnglishNumber(selectedEntries.length)})`}
+              subtitle="يتطلب كلمة مرور المدير لتأكيد الحذف النهائي"
+              onClose={closeBulkDeleteModal}
+              closeDisabled={isVerifyingDeletePassword}
+            />
 
             <form onSubmit={handleConfirmBulkDelete} className="p-4 space-y-3 text-xs">
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1190,19 +1183,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  disabled={isVerifyingDeletePassword}
-                  onClick={closeBulkDeleteModal}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  إلغاء
-                </button>
+              <div className={`${UI_MODAL_FOOTER} -mx-4 -mb-4 mt-4`}>
                 <button
                   type="submit"
                   disabled={isVerifyingDeletePassword || !deletePassword.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white`}
                 >
                   {isVerifyingDeletePassword ? (
                     <>
@@ -1217,6 +1202,14 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                       </span>
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isVerifyingDeletePassword}
+                  onClick={closeBulkDeleteModal}
+                  className={UI_BTN_CANCEL}
+                >
+                  إلغاء
                 </button>
               </div>
             </form>

@@ -39,6 +39,16 @@ import {
   formatEnglishTime,
   normalizeArabic,
 } from "../../utils/helpers";
+import { ModalHeader } from "../ui/ModalShell";
+import {
+  UI_BTN,
+  UI_BTN_CANCEL,
+  UI_CARD,
+  UI_ICON_BOX,
+  UI_MODAL_BACKDROP,
+  UI_MODAL_FOOTER,
+  UI_MODAL_SHELL,
+} from "../ui/surfaceStyles";
 
 function formatLastSeenInfo(iso: string | null): {
   isOnline: boolean;
@@ -429,10 +439,10 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   return (
     <div className="flex-1 p-4 flex flex-col gap-3 max-w-[1440px] w-full mx-auto" dir="rtl">
       {/* Top Toolbar Card */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 flex flex-col gap-3">
+      <div className={`${UI_CARD} flex flex-col gap-3`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <div className={`${UI_ICON_BOX} bg-blue-100 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400`}>
               <Users className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -843,39 +853,28 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       {/* Add / Edit Account Modal */}
       {isFormOpen && (
         <div
-          className="fixed inset-0 bg-black/65 z-[130] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[130]`}
           dir="rtl"
           onClick={closeFormModal}
         >
           <div
-            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+            className={`${UI_MODAL_SHELL} max-w-md`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
           >
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                {editingAccount ? (
-                  <>
-                    <Pencil className="w-4 h-4 text-blue-600" />
-                    <span>تعديل حساب</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-4 h-4 text-blue-600" />
-                    <span>إضافة حساب جديد</span>
-                  </>
-                )}
-              </h3>
-              <button
-                type="button"
-                onClick={closeFormModal}
-                aria-label="إغلاق"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <ModalHeader
+              icon={editingAccount ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
+              title={editingAccount ? "تعديل حساب" : "إضافة حساب جديد"}
+              subtitle={
+                editingAccount
+                  ? "تحديث بيانات المستخدم أو الصلاحية"
+                  : "إنشاء حساب مستخدم جديد في قاعدة البيانات"
+              }
+              onClose={closeFormModal}
+              closeDisabled={isSaving}
+            />
 
             <form onSubmit={handleSaveForm} className="p-5 space-y-4 text-xs">
               {formError && (
@@ -972,22 +971,22 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 </span>
               </label>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className={`${UI_MODAL_FOOTER} -mx-5 -mb-5 mt-4`}>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 text-white`}
+                >
+                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingAccount ? "حفظ التعديلات" : "إضافة الحساب"}</span>
+                </button>
                 <button
                   type="button"
                   onClick={closeFormModal}
                   disabled={isSaving}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-extrabold cursor-pointer disabled:opacity-50"
+                  className={UI_BTN_CANCEL}
                 >
                   إلغاء
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{editingAccount ? "حفظ التعديلات" : "إضافة الحساب"}</span>
                 </button>
               </div>
             </form>
@@ -998,51 +997,52 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       {/* Delete Confirmation Modal */}
       {pendingDelete && (
         <div
-          className="fixed inset-0 bg-black/65 z-[135] flex items-center justify-center p-4"
+          className={`${UI_MODAL_BACKDROP} z-[135]`}
           dir="rtl"
           onClick={() => !isDeleting && setPendingDelete(null)}
         >
           <div
-            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-5 space-y-4"
+            className={`${UI_MODAL_SHELL} max-w-sm`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
           >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <Trash2 className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  تأكيد حذف الحساب
-                </h3>
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
-                  هل أنت متأكد من حذف حساب{" "}
-                  <span className="font-extrabold text-slate-900 dark:text-white">
-                    «{pendingDelete.username}»
-                  </span>{" "}
-                  من جدول المستخدمين؟ سيُمنع من الدخول إلى التطبيق بعد الحذف.
-                </p>
-              </div>
+            <ModalHeader
+              icon={<Trash2 className="w-4 h-4" />}
+              iconBoxClassName="bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400"
+              title="تأكيد حذف الحساب"
+              subtitle="لا يمكن التراجع عن هذا الإجراء"
+              onClose={() => !isDeleting && setPendingDelete(null)}
+              closeDisabled={isDeleting}
+            />
+
+            <div className="p-4">
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
+                هل أنت متأكد من حذف حساب{" "}
+                <span className="font-extrabold text-slate-900 dark:text-white">
+                  «{pendingDelete.username}»
+                </span>{" "}
+                من جدول المستخدمين؟ سيُمنع من الدخول إلى التطبيق بعد الحذف.
+              </p>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(null)}
-                disabled={isDeleting}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                إلغاء
-              </button>
+            <div className={UI_MODAL_FOOTER}>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white`}
               >
                 {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>تأكيد الحذف</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                disabled={isDeleting}
+                className={UI_BTN_CANCEL}
+              >
+                إلغاء
               </button>
             </div>
           </div>

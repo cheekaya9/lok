@@ -12,6 +12,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { LightShippingLogo } from "../ui/LightShippingLogo";
+import { UI_CARD } from "../ui/surfaceStyles";
 import {
   AppUserProfile,
   REMEMBER_ME_KEY,
@@ -101,7 +102,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22 }}
-          className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-6 shadow-sm"
+          className={`w-full max-w-sm ${UI_CARD} space-y-5`}
         >
           <div className="space-y-3 text-center">
             <div className="flex justify-center">
@@ -148,7 +149,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   }}
                   placeholder="أدخل رقم الموبايل أو اسم المستخدم"
                   disabled={isSubmitting}
-                  className="w-full pr-10 pl-4 py-2.5 text-sm font-semibold text-right bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors disabled:opacity-60"
+                  className="w-full h-10 pr-10 pl-4 text-sm font-semibold text-right bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors disabled:opacity-60"
                   autoFocus
                 />
                 <UserRound className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
@@ -175,7 +176,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   }}
                   placeholder="••••••"
                   disabled={isSubmitting}
-                  className="w-full pr-10 pl-10 py-2.5 text-sm font-mono text-left bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors disabled:opacity-60"
+                  className="w-full h-10 pr-10 pl-10 text-sm font-mono text-left bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors disabled:opacity-60"
                 />
                 <Lock className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
                 <button
@@ -210,7 +211,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/70 disabled:cursor-not-allowed active:scale-[0.99] text-white text-sm font-extrabold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              className="w-full h-10 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/70 disabled:cursor-not-allowed active:scale-[0.99] text-white text-sm font-extrabold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               {isSubmitting ? (
                 <>
