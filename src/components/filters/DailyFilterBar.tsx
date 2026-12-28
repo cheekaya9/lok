@@ -167,7 +167,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
             aria-haspopup="dialog"
             className={`w-[165px] sm:w-[195px] px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
               hasNoSelection
-                ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-400/70 dark:border-blue-500/60 text-blue-700 dark:text-blue-300 animate-daily-prompt"
+                ? "border-amber-500 text-slate-900 dark:text-white animate-daily-blink"
                 : mode === "archived"
                 ? "bg-red-50/60 dark:bg-red-950/25 border-red-300 dark:border-red-800/70 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
                 : "bg-slate-50 dark:bg-slate-950/60 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -178,7 +178,7 @@ export const DailyFilterBar: React.FC<DailyFilterBarProps> = ({
               <Calendar
                 className={`w-3.5 h-3.5 shrink-0 ${
                   hasNoSelection
-                    ? "text-blue-600 dark:text-blue-400"
+                    ? "text-inherit"
                     : mode === "archived"
                     ? "text-red-600 dark:text-red-400"
                     : "text-slate-500 dark:text-slate-400"
