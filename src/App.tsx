@@ -6176,6 +6176,67 @@ export default function App() {
     }
   };
 
+  const handleCopySelectedShipments = async () => {
+    if (selectedRowIds.size === 0) return;
+    const selectedRows = filteredInvoices.filter((r) => selectedRowIds.has(r._id));
+    if (selectedRows.length === 0) {
+      showToast("لا توجد شحنات محددة ظاهرة للنسخ.");
+      return;
+    }
+
+    const visibleCols = colConfigs.filter((c) => c.visible && c.key !== "quickRep");
+    const copyCols =
+      visibleCols.length > 0
+        ? visibleCols
+        : colConfigs.filter((c) => c.key !== "quickRep");
+
+    const sanitizeCell = (val: unknown) =>
+      String(val ?? "").replace(/[\r\n\t]+/g, " ").trim();
+
+    const headerLine = copyCols.map((c) => sanitizeCell(c.label || c.key)).join("\t");
+    const dataLines = selectedRows.map((row) =>
+      copyCols.map((col) => sanitizeCell((row as any)[col.key])).join("\t")
+    );
+    const tsvText = [headerLine, ...dataLines].join("\n");
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(tsvText);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = tsvText;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        ta.style.pointerEvents = "none";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      showToast(
+        `تم نسخ ${selectedRows.length.toLocaleString("en-US")} ${
+          selectedRows.length === 1 ? "شحنة محددة" : "شحنات محددة"
+        }`
+      );
+    } else {
+      showToast("تعذر النسخ إلى الحافظة.");
+    }
+  };
+
   const handleBulkDelete = () => {
     if (selectedRowIds.size === 0) return;
     if (!canDeleteShipments) {
@@ -9863,30 +9924,33 @@ export default function App() {
             bulkStatusName !== "" ||
             (bulkCustomCol !== "" && bulkCustomVal.trim() !== "");
           return (
-            <div className="fixed bottom-5 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
+            <div
+              className={`fixed bottom-3 z-40 flex justify-center pointer-events-none transition-all duration-100 ${
+                sidebarCollapsed
+                  ? "right-4 left-4 lg:right-7 lg:left-4"
+                  : "right-3 left-3 lg:right-[348px] lg:left-4"
+              }`}
+            >
               <motion.div
                 initial={{ y: 80, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: 80, opacity: 0 }}
                 transition={{ duration: 0.12 }}
-                className="pointer-events-auto w-full max-w-6xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] px-4 py-3 flex flex-col lg:flex-row items-center justify-between gap-3 text-slate-800 dark:text-slate-100"
+                className="pointer-events-auto w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.16)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.55)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-slate-800 dark:text-slate-100"
                 dir="rtl"
               >
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="min-w-8 h-8 px-2 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black text-sm tabular-nums shadow-sm">
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="min-w-7 h-7 px-2 rounded-lg bg-blue-600 text-white flex items-center justify-center font-black text-xs tabular-nums shadow-sm">
                     {selectedRowIds.size}
                   </div>
-                  <div className="leading-tight">
-                    <h4 className="text-xs font-black text-slate-900 dark:text-white">شحنة محددة</h4>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                      اختر مندوب أو حالة أو عمود وقيمة ثم اضغط تنفيذ
-                    </p>
-                  </div>
+                  <span className="text-xs font-black text-slate-900 dark:text-white whitespace-nowrap">
+                    شحنة محددة
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {/* تعديل المندوب الجماعي (حسابات المندوبين المسجلين في قاعدة البيانات فقط) */}
-                  <div className="flex items-center gap-1.5 font-sans">
+                  <div className="flex items-center gap-1 font-sans">
                     <span className="text-[11px] text-slate-600 dark:text-slate-300 font-bold">المندوب:</span>
                     <RepAccountDropdown
                       value={bulkRepName}
@@ -9903,10 +9967,10 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+                  <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
 
                   {/* تعديل الحالة الجماعي */}
-                  <div className="flex items-center gap-1.5 font-sans">
+                  <div className="flex items-center gap-1 font-sans">
                     <span className="text-[11px] text-slate-600 dark:text-slate-300 font-bold">الحالة:</span>
                     <StatusDropdown
                       value={bulkStatusName}
@@ -9915,7 +9979,7 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+                  <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
 
                   {/* اختيار رأس عمود وكتابة قيمة للتحديث الجماعي */}
                   <ColumnValueControl
@@ -9945,7 +10009,7 @@ export default function App() {
                             bulkCustomVal
                           )
                         }
-                        className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-lg shadow-sm shadow-emerald-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black rounded-lg shadow-sm shadow-emerald-600/20 transition-all flex items-center gap-1 cursor-pointer"
                         title="معاينة التعديلات قبل وبعد وتنفيذها"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -9954,7 +10018,7 @@ export default function App() {
                     )}
                   </AnimatePresence>
 
-                  <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+                  <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
 
                   {/* لون تعبئة الخلية */}
                   <div className="relative">
@@ -10062,7 +10126,17 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+                  <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden md:block" />
+
+                  <button
+                    type="button"
+                    onClick={handleCopySelectedShipments}
+                    className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 dark:text-sky-300 dark:border-sky-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
+                    title={`نسخ بيانات الشحنات المحددة (${selectedRowIds.size})`}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>نسخ</span>
+                  </button>
 
                   <button
                     type="button"
