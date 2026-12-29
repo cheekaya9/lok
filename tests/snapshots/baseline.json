@@ -21,12 +21,32 @@
       "sha1": "267c7f73d58bcd004c385051b701b76f4c9e6a77",
       "length": 125509
     },
+    "13-sidebar-config": {
+      "sha1": "ea284e3a3b7ca925e2416ae243559cfcd4b423f0",
+      "length": 163283
+    },
+    "14-rows-selected": {
+      "sha1": "9b4940a5104bb5e3a9fb02c904115744b15d07d1",
+      "length": 137374
+    },
+    "15-bulk-chooser": {
+      "sha1": "e4cf3f96708648f9717b384934bf6ec51e8c66bc",
+      "length": 142049
+    },
+    "16-bulk-update-modal": {
+      "sha1": "231ef3dd1bab0d7bb94babc84b7ede0fe9da5a6e",
+      "length": 148800
+    },
+    "17-delete-confirm": {
+      "sha1": "dc8ceee3b232cef919c3b3a4d11f3ef1f0d42a82",
+      "length": 142953
+    },
     "06-columns-modal": {
       "sha1": "197c551816fc64d3d3e564c2b9890b6916d16a34",
       "length": 165846
     },
     "07-analytics-modal": {
-      "sha1": "d53c48d383b98e50261f9c2acc445f4181b729c0",
+      "sha1": "6f350435bc54591676d3fae7e9c27aadadb8229d",
       "length": 150594
     },
     "08-stats-modal": {
