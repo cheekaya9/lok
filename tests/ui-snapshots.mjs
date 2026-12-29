@@ -152,6 +152,14 @@ const tryClick = async (page, text, opts = {}) => {
   await tryClick(page, "لصق القيم وتحديث الشحنات");
   await page.waitForTimeout(800);
   await snap(page, "16-bulk-update-modal", results);
+  const bulkTa = page.locator("textarea").first();
+  await bulkTa.fill("C1\nC3\nC5\nC7\nZZZ").catch(() => {}); await page.waitForTimeout(900);
+  await snap(page, "18-bulk-code-matched", results);
+  await tryClick(page, "حسب الهاتف");
+  await page.waitForTimeout(500);
+  const phoneIn = page.locator('[role="dialog"] input, input[dir="ltr"]').last();
+  await phoneIn.fill("01000000004").catch(() => {}); await page.keyboard.press("Enter").catch(() => {}); await page.waitForTimeout(900);
+  await snap(page, "19-bulk-phone-search", results);
   await page.keyboard.press("Escape"); await page.waitForTimeout(400);
   await page.locator('[aria-label="إغلاق"]').first().click({ timeout: 800 }).catch(() => {});
   await page.mouse.click(5, 450); await page.waitForTimeout(500);

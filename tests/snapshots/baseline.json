@@ -37,6 +37,14 @@
       "sha1": "231ef3dd1bab0d7bb94babc84b7ede0fe9da5a6e",
       "length": 148800
     },
+    "18-bulk-code-matched": {
+      "sha1": "0542aa43f33becfa5d8e38a3daa2e290aba9eabe",
+      "length": 157862
+    },
+    "19-bulk-phone-search": {
+      "sha1": "5155ad79a8611da842be630682c4584b70f92b8a",
+      "length": 154700
+    },
     "17-delete-confirm": {
       "sha1": "dc8ceee3b232cef919c3b3a4d11f3ef1f0d42a82",
       "length": 142953
