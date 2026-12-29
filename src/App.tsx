@@ -250,6 +250,9 @@ import {
 
 import { isTauriAvailable, exportExcelFilesToDesktop, openExportFolder, invokeTauri } from "./utils/tauriExport";
 import { enableDraggableModals } from "./utils/enableDraggableModals";
+import { BulkActionChooserModal } from "./components/dialogs/BulkActionChooserModal";
+import { SidebarFilterConfigModal } from "./components/dialogs/SidebarFilterConfigModal";
+import { DeleteConfirmModal } from "./components/dialogs/DeleteConfirmModal";
 import {
   saveExcelRowOrderForDailies,
   sortRowsByExcelOrder,
@@ -9997,67 +10000,11 @@ export default function App() {
 
       {/* Bulk Update / QR Chooser Modal */}
       {isBulkActionChooserOpen && (
-        <div
-          className={`${UI_MODAL_BACKDROP} z-50`}
-          onClick={() => setIsBulkActionChooserOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="اختيار إجراء التحديث الجماعي أو QR"
-        >
-          <div
-            className={`${UI_MODAL_SHELL} max-w-md`}
-            dir="rtl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ModalHeader
-              icon={<RefreshCw className="w-4 h-4" />}
-              iconBoxClassName="bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
-              title="اختر طريقة التحديث"
-              subtitle="مسح الباركود أو التحديث الجماعي للشحنات"
-              onClose={() => setIsBulkActionChooserOpen(false)}
-            />
-
-            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBulkActionChooserOpen(false);
-                  setIsQrModalOpen(true);
-                }}
-                className="group p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 disabled:opacity-50 disabled:pointer-events-none transition-all flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer"
-              >
-                <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
-                  <QrCode className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="text-sm font-black text-emerald-800 dark:text-emerald-200">QR</div>
-                  <div className="text-[11px] font-medium text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-                    مسح الشحنات بالموبايل
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBulkActionChooserOpen(false);
-                  setIsBulkUpdateModalOpen(true);
-                }}
-                className="group p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/40 transition-all flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer"
-              >
-                <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
-                  <RefreshCw className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="text-sm font-black text-indigo-800 dark:text-indigo-200">تحديث جماعي</div>
-                  <div className="text-[11px] font-medium text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
-                    لصق القيم وتحديث الشحنات
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
-        </div>
+        <BulkActionChooserModal
+          setIsBulkActionChooserOpen={setIsBulkActionChooserOpen}
+          setIsQrModalOpen={setIsQrModalOpen}
+          setIsBulkUpdateModalOpen={setIsBulkUpdateModalOpen}
+        />
       )}
 
       {/* Dynamic Bulk Update Modal */}
@@ -10786,90 +10733,11 @@ export default function App() {
 
       {/* Sidebar Quick Filters Config Modal (rendered at root level above all toolbars) */}
       {isSidebarConfigOpen && (
-        <div
-          className={`${UI_MODAL_BACKDROP} z-[120]`}
-          dir="rtl"
-          onClick={() => setIsSidebarConfigOpen(false)}
-        >
-          <div
-            className={`${UI_MODAL_SHELL} max-w-sm text-right`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ModalHeader
-              icon={<Settings className="w-4 h-4" />}
-              iconBoxClassName="bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
-              title="تخصيص الفلاتر الجانبية"
-              subtitle="اختر الفلاتر الظاهرة ورتبها"
-              onClose={() => setIsSidebarConfigOpen(false)}
-            />
-
-            <div className="p-4 space-y-1.5 max-h-[350px] overflow-y-auto">
-              {sidebarTabsConfig.map((tab, idx) => (
-                <div
-                  key={tab.key}
-                  className="flex items-center justify-between bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-900 text-xs hover:border-slate-250 dark:hover:border-slate-800 transition-all"
-                >
-                  <label className="flex items-center gap-2 cursor-pointer select-none font-bold text-slate-800 dark:text-slate-100 text-[13px]">
-                    <input
-                      type="checkbox"
-                      checked={tab.visible}
-                      onChange={(e) => {
-                        const copy = [...sidebarTabsConfig];
-                        copy[idx].visible = e.target.checked;
-                        setSidebarTabsConfig(copy);
-                      }}
-                      className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                    />
-                    <span>{tab.label}</span>
-                  </label>
-
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => {
-                        const copy = [...sidebarTabsConfig];
-                        const temp = copy[idx];
-                        copy[idx] = copy[idx - 1];
-                        copy[idx - 1] = temp;
-                        setSidebarTabsConfig(copy);
-                      }}
-                      className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
-                      title="ترتيب لأعلى"
-                    >
-                      <ChevronUp className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === sidebarTabsConfig.length - 1}
-                      onClick={() => {
-                        const copy = [...sidebarTabsConfig];
-                        const temp = copy[idx];
-                        copy[idx] = copy[idx + 1];
-                        copy[idx + 1] = temp;
-                        setSidebarTabsConfig(copy);
-                      }}
-                      className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-850 text-slate-550 disabled:opacity-30 cursor-pointer transition-all hover:scale-105 active:scale-95"
-                      title="ترتيب لأسفل"
-                    >
-                      <ChevronDown className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className={UI_MODAL_FOOTER}>
-              <button
-                type="button"
-                onClick={() => setIsSidebarConfigOpen(false)}
-                className={`${UI_BTN} bg-blue-600 hover:bg-blue-700 text-white`}
-              >
-                تم
-              </button>
-            </div>
-          </div>
-        </div>
+        <SidebarFilterConfigModal
+          setIsSidebarConfigOpen={setIsSidebarConfigOpen}
+          sidebarTabsConfig={sidebarTabsConfig}
+          setSidebarTabsConfig={setSidebarTabsConfig}
+        />
       )}
 
       {/* Columns Config Modal */}
@@ -11330,142 +11198,18 @@ export default function App() {
       {/* In-App Delete Confirmation Modal with Password Verification */}
       <AnimatePresence>
         {isDeleteConfirmOpen && (
-          <div
-            className={`${UI_MODAL_BACKDROP} z-[125]`}
-            onClick={() => {
-              if (!isVerifyingDeletePassword) {
-                setIsDeleteConfirmOpen(false);
-                setDeletePassword("");
-                setDeletePasswordError("");
-              }
-            }}
-            dir="rtl"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.12 }}
-              onClick={(e) => e.stopPropagation()}
-              className={`${UI_MODAL_SHELL} max-w-md text-right`}
-            >
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  executeBulkDelete();
-                }}
-              >
-                <ModalHeader
-                  icon={<Trash2 className="w-4 h-4" />}
-                  iconBoxClassName="bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300"
-                  title="تأكيد حذف الشحنات المحددة"
-                  subtitle="تحقق من كلمة المرور قبل الحذف من قاعدة البيانات"
-                  closeLabel="اغلاق"
-                  closeDisabled={isVerifyingDeletePassword}
-                  onClose={() => {
-                    setIsDeleteConfirmOpen(false);
-                    setDeletePassword("");
-                    setDeletePasswordError("");
-                  }}
-                />
-
-                <div className="p-4 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  <p className="font-bold">
-                    هل أنت متأكد من حذف{" "}
-                    <span className="font-mono text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/40">
-                      {selectedRowIds.size.toLocaleString("en-US")}
-                    </span>{" "}
-                    شحنة من قاعدة البيانات؟
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    سيتم حذف الشحنات من قاعدة البيانات أولاً على دفعات، ولن تُزال من الجدول إلا بعد التحقق الكامل من الحذف بأمان.
-                  </p>
-
-                  {/* Password verification field */}
-                  <div className="pt-2 space-y-1.5">
-                    <label
-                      htmlFor="delete-confirm-password"
-                      className="block text-[11.5px] font-extrabold text-slate-800 dark:text-slate-200"
-                    >
-                      أدخل كلمة مرور حسابك لتأكيد الحذف
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="delete-confirm-password"
-                        type={showDeletePassword ? "text" : "password"}
-                        autoComplete="current-password"
-                        dir="ltr"
-                        autoFocus
-                        disabled={isVerifyingDeletePassword}
-                        value={deletePassword}
-                        onChange={(e) => {
-                          setDeletePassword(e.target.value);
-                          if (deletePasswordError) setDeletePasswordError("");
-                        }}
-                        placeholder="••••••"
-                        className={`${UI_INPUT} w-full pr-10 pl-10 text-sm font-mono text-left focus:ring-rose-500/30 focus:border-rose-500 disabled:opacity-60`}
-                      />
-                      <Lock className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
-                      <button
-                        type="button"
-                        onClick={() => setShowDeletePassword((prev) => !prev)}
-                        aria-label={showDeletePassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
-                        className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 absolute left-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                      >
-                        {showDeletePassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {deletePasswordError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-[11px] font-bold text-rose-700 dark:text-rose-300"
-                    >
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{deletePasswordError}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className={UI_MODAL_FOOTER}>
-                  <button
-                    type="submit"
-                    disabled={isVerifyingDeletePassword || !deletePassword.trim()}
-                    className={`${UI_BTN} bg-rose-600 hover:bg-rose-700 text-white shadow-sm`}
-                  >
-                    {isVerifyingDeletePassword ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>جاري التحقق من كلمة المرور...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>تأكيد الحذف ({selectedRowIds.size.toLocaleString("en-US")})</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isVerifyingDeletePassword}
-                    onClick={() => {
-                      setIsDeleteConfirmOpen(false);
-                      setDeletePassword("");
-                      setDeletePasswordError("");
-                    }}
-                    className={UI_BTN_CANCEL}
-                  >
-                    إلغاء
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
+          <DeleteConfirmModal
+            isVerifyingDeletePassword={isVerifyingDeletePassword}
+            setIsDeleteConfirmOpen={setIsDeleteConfirmOpen}
+            setDeletePassword={setDeletePassword}
+            setDeletePasswordError={setDeletePasswordError}
+            executeBulkDelete={executeBulkDelete}
+            selectedRowIds={selectedRowIds}
+            showDeletePassword={showDeletePassword}
+            deletePassword={deletePassword}
+            deletePasswordError={deletePasswordError}
+            setShowDeletePassword={setShowDeletePassword}
+          />
         )}
       </AnimatePresence>
 
