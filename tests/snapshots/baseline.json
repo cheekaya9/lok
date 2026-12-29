@@ -1,0 +1,53 @@
+{
+  "generated": "fixed-clock 2026-12-22, seeded random",
+  "snapshots": {
+    "01-login": {
+      "sha1": "a75dbf868882dee485c9af294fe6c015326939ad",
+      "length": 6339
+    },
+    "02-shipments-empty": {
+      "sha1": "3cc4c499989973a6fa68f34dc8d610339f7b1957",
+      "length": 54309
+    },
+    "03-daily-dropdown": {
+      "sha1": "f8f6dc0faae944b3f42d8456100ca58ea20dfe25",
+      "length": 58903
+    },
+    "04-shipments-daily": {
+      "sha1": "2996732e0685464733c1371704e38180c585e7f1",
+      "length": 126965
+    },
+    "05-shipments-search": {
+      "sha1": "267c7f73d58bcd004c385051b701b76f4c9e6a77",
+      "length": 125509
+    },
+    "06-columns-modal": {
+      "sha1": "197c551816fc64d3d3e564c2b9890b6916d16a34",
+      "length": 165846
+    },
+    "07-analytics-modal": {
+      "sha1": "d53c48d383b98e50261f9c2acc445f4181b729c0",
+      "length": 150594
+    },
+    "08-stats-modal": {
+      "sha1": "2c038659fc496e5a6ab992bf99c4e79c648416bb",
+      "length": 166348
+    },
+    "09-add-modal": {
+      "sha1": "b03d14f5d02c3213db46a96781edf61e4ad3a656",
+      "length": 141126
+    },
+    "10-history": {
+      "sha1": "688d47699959de21edc9a15492c88af4f5cb0777",
+      "length": 13868
+    },
+    "11-accounts": {
+      "sha1": "5244b4d977878726edf46ebbb1cd4c08eaa0fdfd",
+      "length": 29912
+    },
+    "12-senders": {
+      "sha1": "e9e69eb3ae1b3803b690cbc3228993436615baaf",
+      "length": 41678
+    }
+  }
+}

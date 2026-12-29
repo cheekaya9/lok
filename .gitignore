@@ -9,3 +9,4 @@ coverage/
 
 # أيقونة غلاف الويندوز يجب أن تُرفع
 !desktop-exe/build/
+tests/.out/
