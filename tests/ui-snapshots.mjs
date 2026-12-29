@@ -140,6 +140,28 @@ const tryClick = async (page, text, opts = {}) => {
   await snap(page, "05-shipments-search", results);
   await search.fill("").catch(() => {}); await page.waitForTimeout(500);
 
+  // نوافذ تعتمد على تحديد صفوف
+  await tryClick(page, '[title="تخصيص الفلاتر الجانبية"]', { css: true });
+  await snap(page, "13-sidebar-config", results);
+  await page.mouse.click(5, 450); await page.waitForTimeout(500);
+  await page.locator('thead input[type="checkbox"]').first().check({ timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  await snap(page, "14-rows-selected", results);
+  await tryClick(page, '[title="الاختيار بين مسح QR أو التحديث الجماعي للشحنات"]', { css: true });
+  await snap(page, "15-bulk-chooser", results);
+  await tryClick(page, "لصق القيم وتحديث الشحنات");
+  await page.waitForTimeout(800);
+  await snap(page, "16-bulk-update-modal", results);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  await page.locator('[aria-label="إغلاق"]').first().click({ timeout: 800 }).catch(() => {});
+  await page.mouse.click(5, 450); await page.waitForTimeout(500);
+  await tryClick(page, '[title="حذف الشحنات المحددة (يتطلب كلمة المرور)"]', { css: true });
+  await snap(page, "17-delete-confirm", results);
+  await page.getByText("إلغاء", { exact: true }).first().click({ timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  await page.locator('thead input[type="checkbox"]').first().uncheck({ timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(400);
+
   for (const [name, label] of [["06-columns-modal", '[title="تنسيق وترتيب الأعمدة"]'], ["07-analytics-modal", '[title="لوحة التحليلات"]'], ["08-stats-modal", '[title="خيارات ترتيب وعرض كروت الإحصائيات"]'], ["09-add-modal", '[title="إضافة شحنات باللصق أو من ملف إكسل"]']]) {
     await tryClick(page, label, { css: true });
     await snap(page, name, results);
