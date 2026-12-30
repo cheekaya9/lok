@@ -76,6 +76,18 @@
     "12-senders": {
       "sha1": "e9e69eb3ae1b3803b690cbc3228993436615baaf",
       "length": 41678
+    },
+    "20-supervisor-empty": {
+      "sha1": "5717f3011ba6b554d3d4cd1d5a8f01caa5e180c4",
+      "length": 54314
+    },
+    "21-supervisor-selected": {
+      "sha1": "094a8e1fa03adf0f60ad1e4c909515a0435b7af0",
+      "length": 137327
+    },
+    "22-hold-modal": {
+      "sha1": "450e22000ff0ad722b166bba755af2c2b0728435",
+      "length": 141124
     }
   }
 }

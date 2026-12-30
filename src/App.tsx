@@ -255,6 +255,8 @@ import { SidebarFilterConfigModal } from "./components/dialogs/SidebarFilterConf
 import { DeleteConfirmModal } from "./components/dialogs/DeleteConfirmModal";
 import { useBulkUpdate } from "./hooks/useBulkUpdate";
 import { BulkUpdateModal } from "./components/dialogs/BulkUpdateModal";
+import { TauriExportSuccessDialog } from "./components/dialogs/TauriExportSuccessDialog";
+import { HoldReasonModal } from "./components/dialogs/HoldReasonModal";
 import {
   saveExcelRowOrderForDailies,
   sortRowsByExcelOrder,
@@ -9846,84 +9848,10 @@ export default function App() {
 
       {/* Tauri Excel Export Success Dialog */}
       {showTauriSuccessAlert && tauriExportResult && (
-        <div className={`${UI_MODAL_BACKDROP} z-50`}>
-          <motion.div
-            initial={{ scale: 0.9, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.9, opacity: 0 }}
-            className={`${UI_MODAL_SHELL} max-w-lg text-right leading-relaxed`}
-            dir="rtl"
-          >
-            <ModalHeader
-              icon={<FileSpreadsheet className="w-5 h-5" />}
-              iconBoxClassName="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
-              title="تم التصدير بنجاح"
-              subtitle="تم حفظ وتصدير كافة ملفات الإكسل بكفاءة عالية على جهازك"
-              onClose={() => setShowTauriSuccessAlert(false)}
-            />
-
-            <div className="p-4 space-y-4 text-xs font-sans">
-              <div className="space-y-2 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div className="flex items-start gap-1">
-                  <span className="font-extrabold text-slate-700 dark:text-slate-300 min-w-[90px]">المجلد الداخلي:</span>
-                  <span className="text-slate-900 dark:text-slate-100 font-mono break-all text-left flex-1" dir="ltr">
-                    {tauriExportResult.export_folder_path}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="font-extrabold text-slate-700 dark:text-slate-300 min-w-[90px]">مسار سطح المكتب:</span>
-                  <span className="text-slate-900 dark:text-slate-100 font-mono break-all text-left flex-1" dir="ltr">
-                    {tauriExportResult.desktop_path}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="font-extrabold text-slate-700 dark:text-slate-300 min-w-[90px]">عدد الملفات:</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                    {tauriExportResult.file_count} ملفات
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-2">الملفات التي تم تصديرها:</h4>
-                <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-200 dark:border-slate-800 rounded-xl p-3 bg-white dark:bg-slate-950">
-                  {tauriExportResult.file_names.map((name: string, idx: number) => {
-                    const sizeKB = ((tauriExportResult.file_sizes[idx] || 0) / 1024).toFixed(1);
-                    return (
-                      <div key={idx} className="flex justify-between items-center bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-slate-800/40">
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{name}</span>
-                        <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">{sizeKB} KB</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className={UI_MODAL_FOOTER}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (tauriExportResult?.export_folder_path) {
-                    openExportFolder(tauriExportResult.export_folder_path).catch((err) => {
-                      alert("فشل فتح المجلد: " + err.message);
-                    });
-                  }
-                }}
-                className={`${UI_BTN} bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm`}
-              >
-                📁 فتح المجلد
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTauriSuccessAlert(false)}
-                className={UI_BTN_CANCEL}
-              >
-                إغلاق
-              </button>
-            </div>
-          </motion.div>
-        </div>
+        <TauriExportSuccessDialog
+          setShowTauriSuccessAlert={setShowTauriSuccessAlert}
+          tauriExportResult={tauriExportResult}
+        />
       )}
 
       {/* Supervisor Name Prompt Modal */}
@@ -10207,89 +10135,16 @@ export default function App() {
       {/* Hold Reason Modal (for supervisors clicking "معلق" on selected shipments) */}
       {isHoldModalOpen &&
         createPortal(
-          <div
-            className={`${UI_MODAL_BACKDROP} z-[115] font-sans`}
-            dir="rtl"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget && !isSubmittingHold) {
-                setIsHoldModalOpen(false);
-              }
-            }}
-          >
-            <div className={`${UI_MODAL_SHELL} max-w-md`}>
-              <ModalHeader
-                icon={<PauseCircle className="w-5 h-5" />}
-                iconBoxClassName="bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                title="تحويل الشحنات إلى «معلق»"
-                subtitle={`سيتم تعليق ${selectedRowIds.size.toLocaleString("en-US")} شحنة محددة وتسجيل السبب في سجل التغييرات`}
-                closeDisabled={isSubmittingHold}
-                onClose={() => setIsHoldModalOpen(false)}
-              />
-
-              <form onSubmit={handleConfirmBulkHold}>
-                <div className="p-4 space-y-4">
-                  {holdReasonError && (
-                    <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{holdReasonError}</span>
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                      سبب التعليق <span className="text-rose-500">*</span>
-                    </label>
-                    <textarea
-                      rows={3}
-                      autoFocus
-                      value={holdReasonInput}
-                      onChange={(e) => {
-                        setHoldReasonInput(e.target.value);
-                        if (holdReasonError) setHoldReasonError("");
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && !isSubmittingHold) {
-                          e.stopPropagation();
-                          setIsHoldModalOpen(false);
-                        }
-                      }}
-                      disabled={isSubmittingHold}
-                      placeholder="اكتب سبب تحويل الشحنات إلى معلق..."
-                      className="w-full px-3 py-2 rounded-xl text-sm font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 resize-none disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-
-                <div className={UI_MODAL_FOOTER}>
-                  <button
-                    type="submit"
-                    disabled={isSubmittingHold}
-                    className={`${UI_BTN} bg-amber-600 hover:bg-amber-700 text-white shadow-sm`}
-                  >
-                    {isSubmittingHold ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>جاري الحفظ...</span>
-                      </>
-                    ) : (
-                      <>
-                        <PauseCircle className="w-3.5 h-3.5" />
-                        <span>تأكيد التعليق وتسجيل السبب</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsHoldModalOpen(false)}
-                    disabled={isSubmittingHold}
-                    className={UI_BTN_CANCEL}
-                  >
-                    إلغاء
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>,
+          <HoldReasonModal
+            isSubmittingHold={isSubmittingHold}
+            setIsHoldModalOpen={setIsHoldModalOpen}
+            selectedRowIds={selectedRowIds}
+            handleConfirmBulkHold={handleConfirmBulkHold}
+            holdReasonError={holdReasonError}
+            holdReasonInput={holdReasonInput}
+            setHoldReasonInput={setHoldReasonInput}
+            setHoldReasonError={setHoldReasonError}
+          />,
           document.body
         )}
 

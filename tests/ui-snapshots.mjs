@@ -50,7 +50,8 @@ const usersList = [
   { id: 2, username: "ابراهيم", phone: "011", role: "rep", approved: true, tracking_enabled: false, parent_id: null, created_at: "2026-01-01T00:00:00Z", last_seen: null, email: "011@qqq.app" },
 ];
 
-async function newPage(browser, loggedIn) {
+async function newPage(browser, loggedIn, role = "admin") {
+  const profileX = { ...profile, role };
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ar-EG", timezoneId: "Africa/Cairo", serviceWorkers: "block" });
   await ctx.addInitScript(({ loggedIn, REF, session }) => {
     let s = 12345; Math.random = () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296);
@@ -69,7 +70,7 @@ async function newPage(browser, loggedIn) {
     if (/\/auth\/v1\/user/.test(url)) return json(session.user);
     if (/\/auth\/v1\//.test(url)) return json({});
     if (/\/rest\/v1\/rpc\//.test(url)) return json(null);
-    if (/\/rest\/v1\/users/.test(url)) return json(/auth_id=eq/.test(url) ? [profile] : usersList);
+    if (/\/rest\/v1\/users/.test(url)) return json(/auth_id=eq/.test(url) ? [profileX] : usersList);
     if (process.env.DBG && /invoices/.test(url)) console.log("REQ", req.method(), url.slice(0, 260), JSON.stringify(req.headers()).match(/range[^,]*/g));
     if (/\/rest\/v1\/invoices/.test(url)) {
       if (req.method() !== "GET") return json([]);
@@ -184,6 +185,25 @@ const tryClick = async (page, text, opts = {}) => {
     await snap(page, name, results);
   }
   allErrors.push(...errors);
+
+  // 3) صلاحية المشرف: نافذة سبب «معلق»
+  {
+    const sup = await newPage(browser, true, "supervisor");
+    const sp = sup.page;
+    await sp.goto(BASE, { waitUntil: "domcontentloaded" }); await sp.waitForTimeout(2500);
+    await snap(sp, "20-supervisor-empty", results);
+    await tryClick(sp, 'button:has-text("اختر اليومية")', { css: true });
+    await sp.waitForTimeout(800);
+    await tryClick(sp, DAILY);
+    await tryClick(sp, "تطبيق", { exact: true });
+    await sp.waitForTimeout(1500);
+    await sp.locator('thead input[type="checkbox"]').first().check({ timeout: 3000 }).catch(() => {});
+    await sp.waitForTimeout(600);
+    await snap(sp, "21-supervisor-selected", results);
+    await tryClick(sp, '[title^="تحويل الشحنات المحددة إلى حالة معلق"]', { css: true });
+    await snap(sp, "22-hold-modal", results);
+    allErrors.push(...sup.errors);
+  }
   await browser.close();
 
   const out = { generated: "fixed-clock 2026-12-22, seeded random", snapshots: results };
