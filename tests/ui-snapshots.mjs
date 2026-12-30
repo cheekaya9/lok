@@ -202,6 +202,18 @@ const tryClick = async (page, text, opts = {}) => {
     await snap(sp, "21-supervisor-selected", results);
     await tryClick(sp, '[title^="تحويل الشحنات المحددة إلى حالة معلق"]', { css: true });
     await snap(sp, "22-hold-modal", results);
+    await tryClick(sp, "إلغاء", { exact: true });
+    await sp.waitForTimeout(400);
+    await tryClick(sp, "اختر الحالة...", { exact: true });
+    await sp.waitForTimeout(400);
+    await sp.locator('div[role="listbox"] button, ul button, [role="option"]').filter({ hasText: "مؤجل" }).first().click({ timeout: 3000 }).catch(() => {});
+    await sp.waitForTimeout(400);
+    await tryClick(sp, '[title="معاينة التعديلات قبل وبعد وتنفيذها"]', { css: true });
+    await sp.waitForTimeout(800);
+    await snap(sp, "23-bulk-confirm-preview", results);
+    await tryClick(sp, "تأكيد وتنفيذ", { exact: false });
+    await sp.waitForTimeout(2500);
+    await snap(sp, "24-bulk-executed", results);
     allErrors.push(...sup.errors);
   }
   await browser.close();

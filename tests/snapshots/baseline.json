@@ -88,6 +88,14 @@
     "22-hold-modal": {
       "sha1": "450e22000ff0ad722b166bba755af2c2b0728435",
       "length": 141124
+    },
+    "23-bulk-confirm-preview": {
+      "sha1": "0a3caa295f0ba4ae19978fca0f56c00b95257f13",
+      "length": 160650
+    },
+    "24-bulk-executed": {
+      "sha1": "809dbb1ee631361cc8232cf8e2e612857fe17003",
+      "length": 144809
     }
   }
 }
