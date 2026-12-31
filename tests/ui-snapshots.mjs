@@ -214,6 +214,18 @@ const tryClick = async (page, text, opts = {}) => {
     await tryClick(sp, "تأكيد وتنفيذ", { exact: false });
     await sp.waitForTimeout(2500);
     await snap(sp, "24-bulk-executed", results);
+    await tryClick(sp, "إغلاق", { exact: true });
+    await sp.waitForTimeout(500);
+    await tryClick(sp, "تأكيد الإغلاق", { exact: true });
+    await sp.waitForTimeout(500);
+    await tryClick(sp, '[title^="تحويل الشحنات المحددة إلى حالة معلق"]', { css: true });
+    await tryClick(sp, "تأكيد التعليق وتسجيل السبب", { exact: false });
+    await sp.waitForTimeout(500);
+    await snap(sp, "22b-hold-empty-error", results);
+    await sp.locator("textarea").first().fill("سبب اختبار").catch(() => {});
+    await tryClick(sp, "تأكيد التعليق وتسجيل السبب", { exact: false });
+    await sp.waitForTimeout(2500);
+    await snap(sp, "22c-hold-submitted", results);
     allErrors.push(...sup.errors);
   }
   await browser.close();
