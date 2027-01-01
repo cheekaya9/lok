@@ -11,57 +11,45 @@ export const LightShippingLogo: React.FC<LightShippingLogoProps> = ({
 }) => {
   return (
     <div
-      className={`inline-flex items-center gap-3 select-none shrink-0 ${className}`}
-      dir="rtl"
-      aria-label="لايت شبينج"
+      className={`inline-flex items-center gap-2.5 select-none shrink-0 ${className}`}
+      dir="ltr"
+      aria-label="Light Shipping — لايت شبينج"
     >
-      <div
-        className={`relative flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-sm shadow-emerald-600/25 ring-1 ring-emerald-400/40 shrink-0 ${
-          compact ? "w-9 h-9" : "w-11 h-11"
-        }`}
+      <svg
+        viewBox="0 0 72 76"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className={compact ? "w-9 h-9" : "w-11 h-11"}
+        aria-hidden="true"
       >
-        <svg
-          viewBox="0 0 36 36"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className={compact ? "w-5 h-5" : "w-7 h-7"}
-          aria-hidden="true"
-        >
-          {/* Delivery parcel outline */}
-          <path
-            d="M18 5.5L29 11.6V24.4L18 30.5L7 24.4V11.6L18 5.5Z"
-            stroke="white"
-            strokeWidth="2.1"
-            strokeLinejoin="round"
-            strokeOpacity="0.92"
-          />
-          <path
-            d="M7 11.6L18 17.7L29 11.6M18 17.7V30.5"
-            stroke="white"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity="0.5"
-          />
-          {/* Lightning speed bolt representing "Light" */}
-          <path
-            d="M19.8 10.5L13.6 18.8H18.1L16.2 25.5L22.4 17.2H17.9L19.8 10.5Z"
-            fill="#FDE047"
-            stroke="#FEF08A"
-            strokeWidth="0.6"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </div>
+        <defs>
+          <linearGradient id="ls-box" x1="12" y1="18" x2="64" y2="70" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stopColor="#0EA5E9" />
+            <stop offset="1" stopColor="#1E3A8A" />
+          </linearGradient>
+        </defs>
+        {/* Speed swoosh */}
+        <path d="M6,28 C18,14 34,12 46,18 L34,26 C26,24 18,26 10,34 Z" fill="#38BDF8" />
+        {/* Parcel */}
+        <polygon points="34,18 64,28 64,58 34,70 12,56 12,30" fill="url(#ls-box)" />
+        <polyline points="12,30 34,42 64,28" stroke="#E0F2FE" strokeWidth="3" />
+        <line x1="34" y1="42" x2="34" y2="70" stroke="#E0F2FE" strokeWidth="3" />
+        <path d="M4,52 Q16,50 28,58" stroke="#38BDF8" strokeWidth="3" strokeLinecap="round" />
+      </svg>
 
-      <div className="leading-tight flex flex-col text-right">
+      <div className="leading-tight flex flex-col text-left">
         <span
-          className={`font-black tracking-tight text-slate-900 dark:text-white ${
+          className={`font-extrabold tracking-tight text-blue-900 dark:text-white ${
             compact ? "text-base" : "text-xl"
           }`}
         >
-          لايت <span className="text-emerald-600 dark:text-emerald-400">شبينج</span>
+          Light <span className="text-sky-500">Shipping</span>
         </span>
+        {!compact && (
+          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400" dir="rtl">
+            لايت شبينج
+          </span>
+        )}
       </div>
     </div>
   );
