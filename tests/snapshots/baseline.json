@@ -2,108 +2,116 @@
   "generated": "fixed-clock 2026-12-22, seeded random",
   "snapshots": {
     "01-login": {
-      "sha1": "a75dbf868882dee485c9af294fe6c015326939ad",
-      "length": 6339
+      "sha1": "bebda5bc75ea907317ffbe6c074e1bd40157c146",
+      "length": 6416
     },
     "02-shipments-empty": {
-      "sha1": "3cc4c499989973a6fa68f34dc8d610339f7b1957",
-      "length": 54309
+      "sha1": "175d0a0f9cf43f55535234a9f494bdf73e0c44d3",
+      "length": 54386
     },
     "03-daily-dropdown": {
-      "sha1": "f8f6dc0faae944b3f42d8456100ca58ea20dfe25",
-      "length": 58903
+      "sha1": "3a98277a68c016ae8169ad97dbeb5b118dbcdfb4",
+      "length": 58980
     },
     "04-shipments-daily": {
-      "sha1": "2996732e0685464733c1371704e38180c585e7f1",
-      "length": 126965
+      "sha1": "07536b2e1e455a50183dd21afbef0490c6b9f3ec",
+      "length": 127042
     },
     "05-shipments-search": {
-      "sha1": "267c7f73d58bcd004c385051b701b76f4c9e6a77",
-      "length": 125509
+      "sha1": "d8761e6e907a9af21161880fc38ea239af2d68a1",
+      "length": 125586
     },
     "13-sidebar-config": {
-      "sha1": "ea284e3a3b7ca925e2416ae243559cfcd4b423f0",
-      "length": 163283
+      "sha1": "7fbd1148d671e1a5b5cccbd2914d769c3cadb0e6",
+      "length": 163360
     },
     "14-rows-selected": {
-      "sha1": "9b4940a5104bb5e3a9fb02c904115744b15d07d1",
-      "length": 137374
+      "sha1": "49878d726c7db4784e8e060f4c715e01b79abde4",
+      "length": 138206
     },
     "15-bulk-chooser": {
-      "sha1": "e4cf3f96708648f9717b384934bf6ec51e8c66bc",
-      "length": 142049
+      "sha1": "a373db87343cdfa2383f82c440db01a9e4965164",
+      "length": 142881
     },
     "16-bulk-update-modal": {
-      "sha1": "231ef3dd1bab0d7bb94babc84b7ede0fe9da5a6e",
-      "length": 148800
+      "sha1": "e6ac5c541dedce93731adff2e524164a16c394a9",
+      "length": 149632
     },
     "18-bulk-code-matched": {
-      "sha1": "0542aa43f33becfa5d8e38a3daa2e290aba9eabe",
-      "length": 157862
+      "sha1": "35d0e47b4e62ce4cdd2902329ca3ad53f5012eda",
+      "length": 158694
     },
     "19-bulk-phone-search": {
-      "sha1": "5155ad79a8611da842be630682c4584b70f92b8a",
-      "length": 154700
+      "sha1": "d07d0ccb3ebc45af7267ac3af595beb41ed18dfc",
+      "length": 155532
     },
     "17-delete-confirm": {
-      "sha1": "dc8ceee3b232cef919c3b3a4d11f3ef1f0d42a82",
-      "length": 142953
+      "sha1": "648c1460097b2b482be81067d795e31b0e9c973a",
+      "length": 143785
+    },
+    "17b-archive-confirm": {
+      "sha1": "6f11e93ca6b9864e0d33575178c5183c1e032dca",
+      "length": 142624
     },
     "06-columns-modal": {
-      "sha1": "197c551816fc64d3d3e564c2b9890b6916d16a34",
-      "length": 165846
+      "sha1": "6c4cb366d1f61c94105f2c0a2de81473566c64b2",
+      "length": 165923
     },
     "07-analytics-modal": {
-      "sha1": "6f350435bc54591676d3fae7e9c27aadadb8229d",
-      "length": 150594
+      "sha1": "e01692c12a112b7d8ddfa7f4bfe9b4f161d9edeb",
+      "length": 150671
     },
     "08-stats-modal": {
-      "sha1": "2c038659fc496e5a6ab992bf99c4e79c648416bb",
-      "length": 166348
+      "sha1": "ba76c55bfdc6793642b5a6b02dbf2db0a42be25b",
+      "length": 166425
     },
     "09-add-modal": {
-      "sha1": "b03d14f5d02c3213db46a96781edf61e4ad3a656",
-      "length": 141126
+      "sha1": "0590fc657f695f64d0155f07a8672592c5ffbb8e",
+      "length": 141203
     },
     "10-history": {
-      "sha1": "688d47699959de21edc9a15492c88af4f5cb0777",
-      "length": 13868
+      "sha1": "a8d8ff05aced5bfe3c22512b8d1861837e808a61",
+      "length": 13945
     },
     "11-accounts": {
-      "sha1": "5244b4d977878726edf46ebbb1cd4c08eaa0fdfd",
-      "length": 29912
+      "sha1": "11f78f9ed0dbb231c0ba990a9be1e0dcb02304ba",
+      "length": 29989
     },
     "12-senders": {
-      "sha1": "e9e69eb3ae1b3803b690cbc3228993436615baaf",
-      "length": 41678
+      "sha1": "28ba7582904236370d3b89804885ff40b3cc100c",
+      "length": 41755
+    },
+    "17c-archive-done": {
+      "sha1": "4b5203db15bb9dfc3193ece46f7719456fa86745",
+      "length": 54854
     },
     "20-supervisor-empty": {
-      "sha1": "5717f3011ba6b554d3d4cd1d5a8f01caa5e180c4",
-      "length": 54314
+      "sha1": "623d37b1b84f36189846907fd0d0ae47b69b1db7",
+      "length": 54391
     },
     "21-supervisor-selected": {
-      "sha1": "094a8e1fa03adf0f60ad1e4c909515a0435b7af0",
-      "length": 137327
+      "sha1": "3392f87edaa65ae5908024035109e0c467c3186f",
+      "length": 137404
     },
     "22-hold-modal": {
-      "sha1": "450e22000ff0ad722b166bba755af2c2b0728435",
-      "length": 141124
+      "sha1": "de6c38caa9298db9fa7a7e8210d9681e59046c76",
+      "length": 141201
     },
     "23-bulk-confirm-preview": {
-      "sha1": "0a3caa295f0ba4ae19978fca0f56c00b95257f13",
-      "length": 160650
+      "sha1": "33c8ac137a44dcaae3784c1296b8e084dadb51ab",
+      "length": 160727
     },
     "24-bulk-executed": {
-      "sha1": "809dbb1ee631361cc8232cf8e2e612857fe17003",
-      "length": 144809
+      "sha1": "cf08f7d17d5423f6677a625e51fa2c2145477ba3",
+      "length": 144886
     },
     "22b-hold-empty-error": {
-      "sha1": "894082cd9a4e008dd4c77b74fa507c54f560a608",
-      "length": 142379
+      "sha1": "58b7b2d9be16485590fa8a77005df545cfb294e7",
+      "length": 142456
     },
     "22c-hold-submitted": {
-      "sha1": "23cf470092f9f1d201912a71bb1b05eea8f9dbcc",
-      "length": 129355
+      "sha1": "0508a0c38acde55a9063b198a4927421f1f97c41",
+      "length": 129432
     }
   }
 }

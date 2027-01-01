@@ -1,7 +1,9 @@
 import type React from "react";
 import type { InvoiceRow, ActionHistoryEntry } from "../types";
 import {
+  BULK_UPDATE_BATCH_SIZE,
   DELETE_BATCH_SIZE,
+  updateInvoicesBatchVerified,
   deleteInvoicesByIdsVerified,
   fetchDailySummaries,
   fetchRawInvoicesByIds,
@@ -46,6 +48,8 @@ export interface UseBulkDeleteHoldParams {
   deletePassword: any;
   setIsVerifyingDeletePassword: any;
   runWithSupervisor: any;
+  dailyMode: any;
+  setIsArchiveConfirmOpen: any;
 }
 
 export function useBulkDeleteHold({
@@ -81,6 +85,8 @@ export function useBulkDeleteHold({
   deletePassword,
   setIsVerifyingDeletePassword,
   runWithSupervisor,
+  dailyMode,
+  setIsArchiveConfirmOpen,
 }: UseBulkDeleteHoldParams) {
   const handleBulkHold = () => {
     if (selectedRowIds.size === 0) return;
@@ -595,7 +601,78 @@ export function useBulkDeleteHold({
     });
   };
 
+  // ─── أرشفة / إلغاء أرشفة الشحنات المحددة (عمود "ارشيف") ───
+  const handleBulkArchive = () => {
+    if (selectedRowIds.size === 0) return;
+    if (!canDeleteShipments) {
+      showToast("الأرشفة متاحة للمدير فقط.");
+      return;
+    }
+    setOpenColorPicker(null);
+    setIsArchiveConfirmOpen(true);
+  };
+
+  const runBulkArchive = async (ids: number[], archive: boolean) => {
+    const updated = new Set<number>();
+    let failMessage = "";
+    showToast(archive ? "جاري أرشفة الشحنات..." : "جاري إلغاء الأرشفة...");
+
+    for (let i = 0; i < ids.length; i += BULK_UPDATE_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + BULK_UPDATE_BATCH_SIZE);
+      try {
+        const ok = await updateInvoicesBatchVerified(chunk, { "ارشيف": archive });
+        ok.forEach((id) => updated.add(id));
+      } catch (err: any) {
+        failMessage = err?.message || "تعذر الاتصال بقاعدة البيانات.";
+        break;
+      }
+    }
+
+    if (updated.size > 0) {
+      // الصفوف التي تغيّر وضعها تخرج من العرض الحالي (نشطة ⇄ مؤرشفة)
+      setInvoices((prev: InvoiceRow[]) => prev.filter((r) => !updated.has(r._id)));
+      setSelectedRowIds((prev: Set<number>) => {
+        const next = new Set(prev);
+        updated.forEach((id) => next.delete(id));
+        return next;
+      });
+      try {
+        const freshSummaries = await fetchDailySummaries();
+        setDailySummaries(freshSummaries);
+      } catch {
+        // تحديث عدادات اليوميات غير حاسم
+      }
+    }
+
+    const failed = ids.length - updated.size;
+    const n = updated.size.toLocaleString("en-US");
+    if (failed === 0) {
+      showToast(archive ? `تمت أرشفة ${n} شحنة.` : `تم إلغاء أرشفة ${n} شحنة.`);
+    } else {
+      showToast(
+        `تم تنفيذ ${n} شحنة وتعذر ${failed.toLocaleString("en-US")}${failMessage ? `: ${failMessage}` : " (لا توجد صلاحية أو لم تعد موجودة)."}`
+      );
+    }
+  };
+
+  const executeBulkArchive = async () => {
+    if (!canDeleteShipments) {
+      setIsArchiveConfirmOpen(false);
+      showToast("الأرشفة متاحة للمدير فقط.");
+      return;
+    }
+    const ids = Array.from(selectedRowIds) as number[];
+    setIsArchiveConfirmOpen(false);
+    if (ids.length === 0) return;
+    const archive = dailyMode !== "archived";
+    runWithSupervisor(() => {
+      runBulkArchive(ids, archive);
+    });
+  };
+
   return {
+    handleBulkArchive,
+    executeBulkArchive,
     handleBulkHold,
     handleConfirmBulkHold,
     handleCopySelectedShipments,

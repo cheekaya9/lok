@@ -253,6 +253,7 @@ import { enableDraggableModals } from "./utils/enableDraggableModals";
 import { BulkActionChooserModal } from "./components/dialogs/BulkActionChooserModal";
 import { SidebarFilterConfigModal } from "./components/dialogs/SidebarFilterConfigModal";
 import { DeleteConfirmModal } from "./components/dialogs/DeleteConfirmModal";
+import { ArchiveConfirmModal } from "./components/dialogs/ArchiveConfirmModal";
 import { useBulkUpdate } from "./hooks/useBulkUpdate";
 import { FloatingBulkBar } from "./components/bulk/FloatingBulkBar";
 import { AppHeader } from "./components/layout/AppHeader";
@@ -1421,6 +1422,7 @@ export default function App() {
   const [pendingPriceInput, setPendingPriceInput] = useState<PendingPriceInputState | null>(null);
   const [pendingTableEdit, setPendingTableEdit] = useState<PendingTableEditConfirm | null>(null);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState<boolean>(false);
+  const [isArchiveConfirmOpen, setIsArchiveConfirmOpen] = useState<boolean>(false);
   const [deletePassword, setDeletePassword] = useState<string>("");
   const [showDeletePassword, setShowDeletePassword] = useState<boolean>(false);
   const [deletePasswordError, setDeletePasswordError] = useState<string>("");
@@ -4526,6 +4528,8 @@ export default function App() {
     handleConfirmBulkHold,
     handleCopySelectedShipments,
     handleBulkDelete,
+    handleBulkArchive,
+    executeBulkArchive,
     runVerifiedBulkDelete,
     executeBulkDelete,
   } = useBulkDeleteHold({
@@ -4548,6 +4552,8 @@ export default function App() {
     filteredInvoices,
     colConfigs,
     canDeleteShipments,
+    dailyMode,
+    setIsArchiveConfirmOpen,
     setDeletePassword,
     setDeletePasswordError,
     setShowDeletePassword,
@@ -5946,6 +5952,8 @@ export default function App() {
               triggerLabelsPrint={triggerLabelsPrint}
               canDeleteShipments={canDeleteShipments}
               handleBulkDelete={handleBulkDelete}
+              handleBulkArchive={handleBulkArchive}
+              dailyMode={dailyMode}
               handleBulkHold={handleBulkHold}
               setSelectedRowIds={setSelectedRowIds}
             />
@@ -6372,6 +6380,17 @@ export default function App() {
       )}
 
       {/* In-App Delete Confirmation Modal with Password Verification */}
+      <AnimatePresence>
+        {isArchiveConfirmOpen && (
+          <ArchiveConfirmModal
+            archiving={dailyMode !== "archived"}
+            count={selectedRowIds.size}
+            setIsArchiveConfirmOpen={setIsArchiveConfirmOpen}
+            executeBulkArchive={executeBulkArchive}
+          />
+        )}
+      </AnimatePresence>
+
       <AnimatePresence>
         {isDeleteConfirmOpen && (
           <DeleteConfirmModal

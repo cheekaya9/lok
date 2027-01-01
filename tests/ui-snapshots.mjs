@@ -73,6 +73,10 @@ async function newPage(browser, loggedIn, role = "admin") {
     if (/\/rest\/v1\/users/.test(url)) return json(/auth_id=eq/.test(url) ? [profileX] : usersList);
     if (process.env.DBG && /invoices/.test(url)) console.log("REQ", req.method(), url.slice(0, 260), JSON.stringify(req.headers()).match(/range[^,]*/g));
     if (/\/rest\/v1\/invoices/.test(url)) {
+      if (req.method() === "PATCH" && /"ارشيف"/.test(req.postData() || "")) {
+        const m = decodeURIComponent(url).match(/id=in\.\(([^)]*)\)/);
+        return json((m ? m[1].split(",") : []).map((id) => ({ id: Number(id) })));
+      }
       if (req.method() !== "GET") return json([]);
       let data = rows;
       const m = url.match(/اليومية"?=in\.\((.*?)\)(&|$)/);
@@ -168,6 +172,11 @@ const tryClick = async (page, text, opts = {}) => {
   await snap(page, "17-delete-confirm", results);
   await page.getByText("إلغاء", { exact: true }).first().click({ timeout: 2000 }).catch(() => {});
   await page.waitForTimeout(500);
+  await tryClick(page, '[title="أرشفة الشحنات المحددة"]', { css: true });
+  await page.waitForTimeout(400);
+  await snap(page, "17b-archive-confirm", results);
+  await page.getByText("إلغاء", { exact: true }).first().click({ timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(400);
   await page.locator('thead input[type="checkbox"]').first().uncheck({ timeout: 2000 }).catch(() => {});
   await page.waitForTimeout(400);
 
@@ -186,6 +195,16 @@ const tryClick = async (page, text, opts = {}) => {
   }
   allErrors.push(...errors);
 
+  // أرشفة ناجحة (في النهاية كي لا تتأثر بقية المشاهد بخروج الصفوف)
+  await tryClick(page, "تسكين الشحنات");
+  await page.waitForTimeout(1500);
+  await page.locator('thead input[type="checkbox"]').first().check({ timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  await tryClick(page, '[title="أرشفة الشحنات المحددة"]', { css: true });
+  await page.waitForTimeout(400);
+  await tryClick(page, "تأكيد الأرشفة", { exact: false });
+  await page.waitForTimeout(2000);
+  await snap(page, "17c-archive-done", results);
   // 3) صلاحية المشرف: نافذة سبب «معلق»
   {
     const sup = await newPage(browser, true, "supervisor");

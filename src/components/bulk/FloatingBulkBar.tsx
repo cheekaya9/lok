@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { RepAccountDropdown } from "../ui/RepAccountDropdown";
 import { StatusDropdown } from "../ui/StatusDropdown";
 import { ColumnValueControl } from "../ui/ColumnValueControl";
-import { Check, PaintBucket, RotateCcw, Type, Copy, Printer, Trash2, PauseCircle, X } from "lucide-react";
+import { Check, PaintBucket, RotateCcw, Type, Copy, Printer, Trash2, PauseCircle, Archive, ArchiveRestore, X } from "lucide-react";
 import React from "react";
 import { UserAccountRow } from "../../utils/accountsApi";
 
@@ -38,6 +38,8 @@ export interface FloatingBulkBarProps {
   triggerLabelsPrint: () => Promise<void>;
   canDeleteShipments: boolean;
   handleBulkDelete: () => void;
+  handleBulkArchive: () => void;
+  dailyMode: string;
   handleBulkHold: () => void;
   setSelectedRowIds: React.Dispatch<React.SetStateAction<Set<number>>>;
 }
@@ -71,6 +73,8 @@ export function FloatingBulkBar({
   triggerLabelsPrint,
   canDeleteShipments,
   handleBulkDelete,
+  handleBulkArchive,
+  dailyMode,
   handleBulkHold,
   setSelectedRowIds,
 }: FloatingBulkBarProps) {
@@ -300,6 +304,16 @@ export function FloatingBulkBar({
           </button>
     
           {canDeleteShipments ? (
+            <>
+            <button
+              type="button"
+              onClick={handleBulkArchive}
+              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 dark:text-indigo-300 dark:border-indigo-800/70 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 font-sans cursor-pointer"
+              title={dailyMode === "archived" ? "إلغاء أرشفة الشحنات المحددة" : "أرشفة الشحنات المحددة"}
+            >
+              {dailyMode === "archived" ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+              <span>{dailyMode === "archived" ? "إلغاء الأرشفة" : "أرشفة"}</span>
+            </button>
             <button
               type="button"
               onClick={handleBulkDelete}
@@ -309,6 +323,7 @@ export function FloatingBulkBar({
               <Trash2 className="w-3.5 h-3.5" />
               <span>حذف</span>
             </button>
+            </>
           ) : (
             <button
               type="button"
